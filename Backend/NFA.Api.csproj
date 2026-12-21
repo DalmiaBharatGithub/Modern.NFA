@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>NFA.Api</RootNamespace>
+    <AssemblyName>NFA.Api</AssemblyName>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+    <UserSecretsId>nfa-api-6c2f0f4e-9a51-4c8e-b8f0-3d7a7c4b2a11</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- SQL Server ADO.NET provider (legacy app used ADO.NET + stored procedures; preserved) -->
+    <PackageReference Include="FirebaseAdmin" Version="3.7.1" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="5.2.2" />
+    <!-- MySQL provider for HR4U employee master (nintex_workflow) -->
+    <PackageReference Include="MySqlConnector" Version="2.4.0" />
+    <!-- JWT bearer authentication (also brings Microsoft.IdentityModel.* used for Entra ID token validation) -->
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="8.0.11" />
+    <!-- LDAP / Active Directory – cross-platform (Windows IIS + Linux) -->
+    <PackageReference Include="System.DirectoryServices.Protocols" Version="8.0.0" />
+    <!-- Swagger / OpenAPI UI -->
+    <PackageReference Include="Swashbuckle.AspNetCore" Version="6.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Test project lives under Tests/ and is built separately -->
+    <Compile Remove="Tests/**" />
+    <Content Remove="Tests/**" />
+    <None Remove="Tests/**" />
+    <None Include="Data/Scripts/**/*.sql" CopyToOutputDirectory="Never" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Remove="Authentication\LdapAuthenticator_old.cs" />
+    <Compile Remove="Models\Options_old.cs" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,5 @@
+Powershell
+D:\Projects\DEVELOPMENT REPO\NFA.Modern\ cd Frontend
+D:\Projects\DEVELOPMENT REPO\NFA.Modern.Frontend> npm run dev
+D:\Projects\DEVELOPMENT REPO\NFA.Modern.Frontend> npm run build -- --mode=productio
+----------------------------------------------------------------------------------------------------------------

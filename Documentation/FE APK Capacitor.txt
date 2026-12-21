@@ -1,0 +1,59 @@
+React web application with retaining its UI, functionality, API integration, and CSS, using Capacitor
+
+If you want a fully native mobile application, choose React Native.
+1. Capacitor setup in Visual Studio 2026
+Assuming your React project uses Vite or Create React App:
+
+Step 1 – Install Capacitor
+
+Open Terminal in Visual Studio and execute:
+npm install @capacitor/core @capacitor/cli
+npx cap init
+
+
+Step 2 – Install Android and iOS platforms
+npm install @capacitor/android @capacitor/ios
+
+
+Step 3 – Configure the build output
+
+For Vite, set the web directory to dist. For Create React App, use build.
+
+In capacitor.config.ts:
+import type { CapacitorConfig } from '@capacitor/cli';
+
+const config: CapacitorConfig = {
+  appId: 'com.company.myapp',
+  appName: 'MyApplication',
+  webDir: 'dist'
+};
+
+export default config;
+
+
+Step 4 – Build React and synchronize
+npm run build
+npx cap add android
+npx cap add ios
+npx cap sync
+
+
+Step 5 – Generate Android APK
+npx cap open android
+
+
+Use Android Studio to generate the APK:
+
+Build → Build Bundle(s) / APK(s) → Build APK(s).
+
+Step 6 – Generate iOS IPA
+npx cap open ios
+
+
+Use Xcode on macOS to configure signing and provisioning, then archive and export the IPA.
+
+Android
+ APK can be built on Windows.
+
+iOS
+ iOS compilation and IPA signing require macOS and Xcode. Visual Studio 2026 on Windows alone cannot generate an iOS IPA.

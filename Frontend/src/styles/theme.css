@@ -1,0 +1,178 @@
+/* ==========================================================================
+   NFA design tokens – aligned 1:1 with the Dalmia Bharat corporate portal style
+   (Plant Daily KPI Dashboard – mfgexceptionreport.dalmiabharat.com, pulse.css / portal.css).
+   Typography: IBM Plex Sans (UI) + IBM Plex Sans Condensed (labels, eyebrows, table heads), served locally.
+   Sizes follow the reference at desktop and scale down fluidly with clamp() on small screens.
+   ========================================================================== */
+:root {
+  color-scheme: light;
+  --font: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-cond: "IBM Plex Sans Condensed", "Segoe UI", system-ui, sans-serif;
+
+  --bg: #f5f7fa;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --sunken: #edf1f5;
+  --ink: #1a2733;
+  --ink-2: #4b5866;
+  --muted: #6b7884;
+  --line: #e1e6ec;
+  --line-2: #cbd4dd;
+
+  --accent: #1e5d92;
+  --accent-rgb: 30, 93, 146;
+  --accent-hover: #174d7a;
+  --accent-ink: #ffffff;
+  --accent-text: #1e5d92;
+  --accent-soft: #eaf4ff;
+  --accent-line: #c3dcf3;
+  --sso-1: #1949b7;
+  --series: #1e5d92;
+  --series-proj: #a8d6ff;
+  --orange: #ff6700;
+  --brand-green: #75c046;
+  --brand-sky: #66b8ff;
+  --brand-navy: #004268;
+
+  --side-bg: #003b5e;
+  --side-ink: #d3e3f1;
+  --side-muted: #8fb0cb;
+  --side-line: rgba(255, 255, 255, .1);
+  --side-hover: rgba(255, 255, 255, .08);
+  --side-active: #ffffff;
+  --side-active-ink: #1e5d92;
+
+  --red: #d03b3b; --red-text: #a11f2c; --red-soft: #fdeced; --red-line: #f4c6cc;
+  --amber: #fab219; --amber-text: #845600; --amber-soft: #fff5dc; --amber-line: #f3d898;
+  --green: #0ca30c; --green-text: #13672c; --green-soft: #e7f5ea; --green-line: #bde2c6;
+  --grey: #a6b0ba; --grey-text: #5f6b76; --grey-soft: #eff2f5; --grey-line: #dae0e6;
+  --info-text: #1e5d92; --info-soft: #eaf4ff; --info-line: #c3dcf3;
+  --orange-text: #9a3f00; --orange-soft: #fff0e5; --orange-line: #ffd0ad;
+
+  --shadow: 0 1px 2px rgba(0, 40, 70, .05), 0 3px 12px rgba(0, 40, 70, .05);
+  --shadow-lg: 0 18px 50px rgba(0, 30, 55, .24);
+  --scrim: rgba(4, 20, 34, .45);
+
+  --radius: 10px;      /* cards, tiles */
+  --radius-sm: 8px;    /* buttons, inputs */
+  --radius-lg: 12px;   /* modals */
+  --side-w: 236px;
+  --side-w-rail: 64px;
+  --top-h: 60px;
+
+  /* Type scale – reference px values at desktop, fluid below */
+  --fs-2xs: clamp(10px, 9.6px + .1vw, 10.5px);   /* nav labels / kv labels */
+  --fs-xs: clamp(10.5px, 10px + .12vw, 11px);    /* eyebrows, table heads */
+  --fs-sm: clamp(11.5px, 11px + .12vw, 12px);
+  --fs-13: clamp(12px, 11.6px + .12vw, 12.5px);
+  --fs-btn: 13px;
+  --fs-base: clamp(13px, 12.6px + .12vw, 14px);  /* body 14px */
+  --fs-nav: 13.5px;
+  --fs-card: 14.5px;
+  --fs-md: clamp(15px, 14px + .3vw, 17px);       /* top bar title / modal title */
+  --fs-lg: clamp(19px, 17px + .6vw, 23px);
+  --fs-xl: clamp(20px, 18px + .5vw, 24px);       /* page heading */
+  --fs-tile: clamp(25px, 22px + .6vw, 30px);     /* KPI numbers */
+  --fs-hero: clamp(32px, 5.2vw, 66px);           /* login headline */
+
+  /* Bootstrap 5 bridge */
+  --bs-primary: var(--accent);
+  --bs-primary-rgb: var(--accent-rgb);
+  --bs-link-color: var(--accent-text);
+  --bs-link-color-rgb: var(--accent-rgb);
+  --bs-link-hover-color: var(--accent-hover);
+  --bs-body-font-family: var(--font);
+  --bs-body-font-size: var(--fs-base);
+  --bs-body-line-height: 1.45;
+  --bs-body-color: var(--ink);
+  --bs-body-bg: var(--bg);
+  --bs-secondary-color: var(--muted);
+  --bs-border-color: var(--line);
+  --bs-border-radius: var(--radius-sm);
+  --bs-focus-ring-color: rgba(var(--accent-rgb), .25);
+  --bs-emphasis-color: var(--ink);
+}
+
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 400 var(--fs-base)/1.45 var(--font); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
+button, input, select, textarea { font: inherit; color: inherit; }
+h1, h2, h3, h4, h5, h6 { margin: 0; letter-spacing: -0.01em; text-wrap: balance; font-family: var(--font); color: var(--ink); }
+h1, .h1 { font-size: var(--fs-xl); font-weight: 700; }
+h2, .h2 { font-size: var(--fs-xl); font-weight: 700; }
+h3, .h3 { font-size: 17px; font-weight: 600; }
+h4, .h4 { font-size: var(--fs-md); font-weight: 600; }
+h5, .h5 { font-size: var(--fs-card); font-weight: 600; }
+h6, .h6 { font-size: var(--fs-13); font-weight: 600; }
+small, .small { font-size: var(--fs-sm) !important; }
+:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.min-w-0 { min-width: 0; }
+.text-truncate-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.eyebrow { font: 600 var(--fs-xs)/1.25 var(--font-cond); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.text-body-secondary { color: var(--muted) !important; }
+.text-primary { color: var(--accent-text) !important; }
+.tnum { font-variant-numeric: tabular-nums; }
+
+/* ---------- Buttons (reference .btn) ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-height: 34px; padding: 5px 12px; border: 1px solid var(--line-2); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--ink); font: 500 var(--fs-btn)/1.3 var(--font); white-space: nowrap;
+  transition: background .15s, border-color .15s, color .15s; box-shadow: none;
+}
+.btn:hover:not(:disabled) { border-color: var(--accent-line); background: var(--accent-soft); color: var(--ink); }
+.btn:disabled, .btn.disabled { opacity: .48; }
+.btn-sm { min-height: 28px; padding: 2px 9px; font-size: 12.5px; border-radius: 6px; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover:not(:disabled), .btn-primary:focus-visible { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--accent-ink); }
+.btn-primary:disabled { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn-outline-primary { color: var(--accent-text); border-color: var(--accent-line); background: var(--surface); }
+.btn-outline-primary:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-text); }
+.btn-outline-secondary, .btn-light, .btn-outline-info { color: var(--ink); border-color: var(--line-2); background: var(--surface); }
+.btn-success { background: var(--green-text); border-color: var(--green-text); color: #fff; }
+.btn-success:hover:not(:disabled) { background: #0f5524; border-color: #0f5524; color: #fff; }
+.btn-warning { background: var(--orange); border-color: var(--orange); color: #fff; }
+.btn-warning:hover:not(:disabled) { background: #e45c00; border-color: #e45c00; color: #fff; }
+.btn-danger { background: var(--red); border-color: var(--red); color: #fff; }
+.btn-danger:hover:not(:disabled) { background: var(--red-text); border-color: var(--red-text); color: #fff; }
+.btn-outline-danger { color: var(--red-text); border-color: var(--red-line); background: var(--surface); }
+.btn-outline-danger:hover:not(:disabled) { background: var(--red-soft); border-color: var(--red-line); color: var(--red-text); }
+.btn-outline-success { color: var(--green-text); border-color: var(--green-line); background: var(--surface); }
+.btn-outline-success:hover:not(:disabled) { background: var(--green-soft); border-color: var(--green-line); color: var(--green-text); }
+.btn-link { border-color: transparent; background: transparent; color: var(--accent-text); font-weight: 600; min-height: 0; }
+.btn-link:hover:not(:disabled) { background: transparent; border-color: transparent; text-decoration: underline; color: var(--accent-text); }
+.btn-group > .btn { border-radius: 0; }
+.btn-group > .btn:first-child { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
+.btn-group > .btn:last-child { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+
+/* ---------- Forms (reference inputs + .field labels) ---------- */
+.form-label {
+  font: 600 var(--fs-xs)/1.25 var(--font-cond); letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin-bottom: 5px;
+}
+.form-control, .form-select {
+  border: 1px solid var(--line-2); border-radius: var(--radius-sm); background-color: var(--surface); color: var(--ink);
+  padding: 6px 10px; min-height: 34px; font-size: var(--fs-base);
+}
+.form-select { padding-right: 28px; }
+.form-control:hover, .form-select:hover { border-color: var(--accent-line); }
+.form-control:focus, .form-select:focus { border-color: var(--brand-sky); box-shadow: 0 0 0 4px rgba(102, 184, 255, .2); }
+.form-control::placeholder { color: var(--muted); opacity: .8; }
+.form-control[readonly], .form-control:disabled, .form-select:disabled, fieldset:disabled .form-control { background-color: var(--surface-2); color: var(--ink-2); }
+.input-group-text { background: var(--surface-2); border-color: var(--line-2); color: var(--muted); font-size: var(--fs-13); border-radius: var(--radius-sm); }
+.form-text { font-size: 11.5px; color: var(--muted); }
+.invalid-feedback { color: var(--red-text); font-size: 12.5px; font-weight: 500; }
+.form-control.is-invalid { border-color: var(--red-line); }
+.form-check-input:checked { background-color: var(--accent); border-color: var(--accent); }
+textarea.form-control { line-height: 1.5; }
+
+.badge { font-weight: 600; font-family: var(--font); }
+.text-bg-primary { background-color: var(--accent) !important; }
+.alert { border-radius: var(--radius-sm); font-size: 12.5px; padding: 9px 12px; }
+.alert-info { background: var(--accent-soft); border-color: var(--accent-line); color: var(--ink-2); }
+.alert-warning { background: var(--amber-soft); border-color: var(--amber-line); color: var(--amber-text); }
+.progress { background: var(--sunken); border-radius: 3px; }
+.progress-bar { background-color: var(--series); }
+.page-link { color: var(--accent-text); border-color: var(--line); font-size: 12.5px; }
+.page-item.active .page-link { background: var(--accent); border-color: var(--accent); }
+.breadcrumb { font: 600 var(--fs-xs)/1.25 var(--font-cond); letter-spacing: .08em; text-transform: uppercase; --bs-breadcrumb-divider-color: var(--line-2); --bs-breadcrumb-item-active-color: var(--muted); }
+.breadcrumb-item { color: var(--muted); }
