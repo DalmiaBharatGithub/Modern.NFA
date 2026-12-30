@@ -32,10 +32,14 @@ export const approvalService = {
       && (!f.documentNo || x.documentNo.endsWith(f.documentNo))
       && (!f.proposal || x.title.toLowerCase().includes(f.proposal.toLowerCase()))));
   },
+  /** Ids of the buttons the user may use on the cards (nfaApproval-approve, …). The API checks every action again. */
+  buttons: () => (mock ? ok(['approve', 'reapprove', 'forward', 'return', 'reject', 'review', 'activity', 'clarification', 'files', 'collaboration', 'sme', 'tsm'].map((b) => `nfaApproval-${b}`), 80) : http.get(API.approval.buttons)),
   returnUsers: (nfaId) => (mock
     ? ok([{ value: 1001, label: 'SANTOSH DASH (Initiator)' }, { value: 1002, label: 'ANITA RAO (Level 1)' }])
     : http.get(API.approval.returnUsers(nfaId))),
   approve: (nfaId, body) => (mock ? move(nfaId, 'APPROVED', DOC_STATUS.APPROVED) : http.post(API.approval.approve(nfaId), body)),
+  /** Returned to me: { documentNo, replyText, resubmitToId, ...changed form fields }. */
+  reApprove: (nfaId, body) => (mock ? move(nfaId, 'APPROVED', DOC_STATUS.APPROVED) : http.post(API.approval.reApprove(nfaId), body)),
   return: (nfaId, body) => (mock ? move(nfaId, 'RETURNED', DOC_STATUS.RETURNED) : http.post(API.approval.return(nfaId), body)),
   reject: (nfaId, body) => (mock ? move(nfaId, 'REJECTED', DOC_STATUS.REJECTED) : http.post(API.approval.reject(nfaId), body)),
   forwardCandidates: (params) => (mock ? ok(db.customApproverCandidates) : http.get(API.approval.forwardCandidates, params)),

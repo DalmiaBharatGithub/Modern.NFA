@@ -36,7 +36,7 @@ export default function ActivityLogReportPage() {
   const set = (k) => (v) => setF((x) => ({ ...x, [k]: v }));
 
   useEffect(() => {
-    Promise.all([lookupService.operatingUnits(), lookupService.users(''), lookupService.statuses()])
+    Promise.all([logService.myUnits('ACTIVITY'), lookupService.users(''), lookupService.statuses()])
       .then(([ous, users, statuses]) => setOpts({ ous, users, statuses })).catch((e) => toast.error(e));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

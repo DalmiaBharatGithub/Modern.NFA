@@ -25,6 +25,10 @@ public interface IRefreshTokenStore
     Task SaveAsync(long userId, string tokenHash, DateTime expiresUtc, string authMethod, string? ip, CancellationToken ct);
     Task<(long UserId, string AuthMethod)?> ConsumeAsync(string tokenHash, string? ip, CancellationToken ct);
     Task RevokeAsync(string tokenHash, CancellationToken ct);
+    /// <summary>When the token was already used earlier, revokes every open token of its user and returns the user id; otherwise null.</summary>
+    Task<long?> RevokeReusedAsync(string tokenHash, CancellationToken ct);
+    /// <summary>Ends every session of a user (user deactivated, credential changed).</summary>
+    Task RevokeAllAsync(long userId, CancellationToken ct);
 }
 
 /// <summary>

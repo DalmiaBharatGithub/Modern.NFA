@@ -65,6 +65,10 @@ public sealed class PeerReviewQuery
     public int Status { get; set; } = 9;
     /// <summary>null = all, 0 = Peer / Collaboration only, 1 = SME Review only.</summary>
     public int? Kind { get; set; }
+    /// <summary>true = reviews the user asked for (with the answers); false = reviews addressed to the user.</summary>
+    public bool Raised { get; set; }
+    /// <summary>One review of a document (notification link).</summary>
+    public int? QuestionId { get; set; }
     public string? DocumentNo { get; set; }
     public string? Proposal { get; set; }
     public string? FinancialYear { get; set; }
@@ -77,6 +81,8 @@ public sealed class PeerReviewQuery
 /// <summary>NFA log search (legacy controlProperty payload of logs.aspx).</summary>
 public sealed class LogSearchRequest
 {
+    /// <summary>Screen that asks: FIND (default) | REPORT | DASHBOARD. Selects the permission and the ACCESS_MGMT_TABLE column.</summary>
+    [StringLength(20)] public string? Area { get; set; }
     [StringLength(500)] public string? DocumentNos { get; set; }
     [StringLength(200)] public string? Proposal { get; set; }
     public List<int> DateType { get; set; } = [];

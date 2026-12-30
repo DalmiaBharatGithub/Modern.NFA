@@ -1,5 +1,5 @@
 import DataTable from '../common/DataTable';
-import SafeHtml from '../common/SafeHtml';
+import PlainText from '../common/PlainText';
 import { formatDate, formatLacs } from '../../utils/formatters';
 
 /** Map an approval row to a status symbol (icon), using the numeric action flag + change mode.
@@ -66,7 +66,7 @@ export default function ApprovalsTable({ rows, loading, showDoa = true, onRemind
         },
         {
           key: 'comments', header: 'Remark', style: { width: '25%' }, render: (r) => (r.comments
-            ? <SafeHtml html={r.comments} className="small nfa-approval-remark" />
+            ? <PlainText text={r.comments} className="small nfa-approval-remark" />
             : <span className="text-body-secondary">—</span>),
         },
         ...(onRemind ? [{

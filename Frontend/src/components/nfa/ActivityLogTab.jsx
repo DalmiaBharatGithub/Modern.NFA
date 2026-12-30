@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import EmptyState from '../common/EmptyState';
 import { LoadingBlock } from '../common/Loader';
-import SafeHtml from '../common/SafeHtml';
+import PlainText from '../common/PlainText';
 import { nfaService } from '../../services/nfaService';
 import { formatDateTime } from '../../utils/formatters';
 
@@ -18,6 +18,8 @@ const EVENT_META = {
   RESUBMITTED: { label: 'Resubmitted', icon: 'fa-solid fa-arrow-rotate-right' },
   PEER_REMARK: { label: 'Peer remark', icon: 'fa-solid fa-comment-dots' },
   REMINDER: { label: 'Reminder sent', icon: 'fa-solid fa-envelope' },
+  APPROVER_SWITCHED: { label: 'Approver changed', icon: 'fa-solid fa-right-left' },
+  APPROVER_PLANNED: { label: 'Later approver changed', icon: 'fa-solid fa-right-left' },
 };
 const meta = (e) => EVENT_META[e] || { label: e, icon: 'fa-solid fa-circle-info' };
 const isSystem = (e) => e === 'RETURN_CLOSED';
@@ -62,7 +64,7 @@ export default function ActivityLogTab({ documentNo, preloaded }) {
                     <span className="small"><strong>{r.returnedBy || '—'}</strong> <i className="fa-solid fa-arrow-right-long mx-1 text-body-secondary" /> <strong>{r.returnedTo || '—'}</strong></span>
                     <span className={`badge rounded-pill ${r.status === 'ACTIVE' ? 'text-bg-warning' : 'text-bg-secondary'}`}>{r.status === 'ACTIVE' ? 'Active' : 'Closed'}</span>
                   </div>
-                  {r.remark ? <div className="small mb-1"><SafeHtml html={r.remark} /></div> : null}
+                  {r.remark ? <div className="small mb-1"><PlainText text={r.remark} /></div> : null}
                   <div className="small text-body-secondary">Raised {formatDateTime(r.createdOn)}{r.closedOn ? ` · Closed ${formatDateTime(r.closedOn)}` : ''}</div>
                   {r.closureMessage ? <div className="small fst-italic text-body-secondary mt-1"><i className="fa-solid fa-circle-info me-1" />{r.closureMessage}</div> : null}
                 </div>
@@ -97,7 +99,7 @@ export default function ActivityLogTab({ documentNo, preloaded }) {
                   <td>{e.fromName || '—'}</td>
                   <td>{e.toName || '—'}</td>
                   <td className="small">{e.prevStatus ? `${e.prevStatus} → ` : ''}{e.newStatus || '—'}</td>
-                  <td className="small">{e.remarks ? <SafeHtml html={e.remarks} /> : <span className="text-body-secondary">—</span>}</td>
+                  <td className="small">{e.remarks ? <PlainText text={e.remarks} /> : <span className="text-body-secondary">—</span>}</td>
                 </tr>
               );
             })}

@@ -3,6 +3,7 @@ import { http } from './api/httpClient';
 import { API } from './api/apiEndpoints';
 import { ok, fail } from '../mocks/mockUtils';
 import { demoUser } from '../mocks/mockDb';
+import { forms } from '../mocks/mockAdmin';
 import { ADMIN_USER_TYPE } from '../utils/constants';
 
 const mock = appConfig.useMockApi;
@@ -34,7 +35,7 @@ export const authService = {
   /** mstrSQL.getAuthorisation(userID, formID) */
   /** Menu form ids the user can open (hides MDM-only and not-granted menus). Mock: every form. */
   async forms() {
-    if (mock) return ok(['mfgCapex', 'mfgOpex', 'packingBag', 'fuelproc', 'commercialService', 'CommercialRawMaterial', 'nfaApproval', 'mpReview', 'logs', 'mentuser', 'routing', 'masters'], 60);
+    if (mock) return ok(forms.map((x) => x.form), 60);
     return http.get(API.auth.forms);
   },
   async permissions(formId) {

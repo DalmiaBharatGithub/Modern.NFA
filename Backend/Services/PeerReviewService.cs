@@ -23,6 +23,7 @@ public sealed class PeerReviewService(IDbExecutor db, INotificationService mail,
         // Kind: separate the SME Review menu (1) from Peer Review / Collaboration (0); null = all (legacy callers).
         if (q.Kind is 1) where.Add("ISNULL(P.NPR_KIND,0) = 1");
         else if (q.Kind is 0) where.Add("ISNULL(P.NPR_KIND,0) = 0");
+        if (q.QuestionId is > 0) { where.Add("P.NPR_QEST_ID = @Qid"); p.Add("Qid", q.QuestionId); }
         if (!string.IsNullOrWhiteSpace(q.DocumentNo)) { where.Add("P.NPR_DOCUMENT_NO LIKE @Doc ESCAPE '\\'"); p.Add("Doc", "%" + LookupService.EscapeLike(q.DocumentNo.Trim()) + "%"); }
         if (!string.IsNullOrWhiteSpace(q.Proposal)) { where.Add("D.NDM_PROPOSAL_TEXT LIKE @Prop ESCAPE '\\'"); p.Add("Prop", "%" + LookupService.EscapeLike(q.Proposal.Trim()) + "%"); }
         if (q.FinancialYear is { Length: > 4 }) { where.Add("D.NDM_DOC_YEAR = @Fy"); p.Add("Fy", q.FinancialYear); }
@@ -36,14 +37,14 @@ public sealed class PeerReviewService(IDbExecutor db, INotificationService mail,
         return await db.QueryAsync(
             $"SELECT TOP({top}) P.NPR_CODE, P.NPR_DOCUMENT_NO, P.NPR_QEST_ID, D.NDM_PROPOSAL_TEXT, I.NUM_USER_NAME NUM_INITIATOR, P.NPR_INIT_DATE, " +
             "P.NPR_INITIATOR_COMMENTS, R.NUM_USER_NAME NUM_REVIEWER, P.NPR_REVIEW_DATE, P.NPR_REVIEWER_COMMENTS, ISNULL(P.NPR_TASK_STATUS,0) NPR_TASK_STATUS, " +
-            "ISNULL((SELECT MAX(NFA_ACTION_FLAG) FROM NFA_FOR_APPROVAL G WHERE G.NFA_DOCUMENT_NO = D.NDM_DOCUMENT_NO),0) STATUS, D.NDM_CR_DATE, D.NDM_CR_LOGIN " +
+            "ISNULL((SELECT MAX(NFA_ACTION_FLAG) FROM NFA_FOR_APPROVAL G WHERE G.NFA_DOCUMENT_NO = D.NDM_DOCUMENT_NO),0) STATUS, D.NDM_CR_DATE, D.NDM_CR_LOGIN, ISNULL(P.NPR_KIND,0) NPR_KIND " +
             "FROM NFA_PEER_REVIEW P JOIN NFA_DOCUMENT_MASTER D ON P.NPR_DOCUMENT_NO = D.NDM_DOCUMENT_NO " +
             "LEFT JOIN NFA_DOCUMENT_TYPE T ON T.NDT_CODE = D.NDM_DOCUMENT_TYPE " +
             "LEFT JOIN NFA_USER_MASTER I ON I.NUM_USER_ID = P.NPR_INITIATOR_ID LEFT JOIN NFA_USER_MASTER R ON R.NUM_USER_ID = P.NPR_REVIEWER_ID " +
-            "WHERE P.NPR_REVIEWER_ID = @Uid " + string.Concat(where.Select(w => "AND " + w + " ")) + "ORDER BY P.NPR_INIT_DATE DESC",
+            $"WHERE {(q.Raised ? "P.NPR_INITIATOR_ID" : "P.NPR_REVIEWER_ID")} = @Uid " + string.Concat(where.Select(w => "AND " + w + " ")) + "ORDER BY P.NPR_INIT_DATE DESC",
             r => new PeerReviewDto(r.Long("NPR_CODE"), r.Str("NPR_DOCUMENT_NO"), r.Int("NPR_QEST_ID"), r.Text("NDM_PROPOSAL_TEXT"), r.Str("NUM_INITIATOR"),
                 r.Date("NPR_INIT_DATE"), r.Text("NPR_INITIATOR_COMMENTS"), r.Str("NUM_REVIEWER"), r.Date("NPR_REVIEW_DATE"), r.Text("NPR_REVIEWER_COMMENTS"),
-                r.Int("NPR_TASK_STATUS"), r.Int("STATUS"), r.Date("NDM_CR_DATE"), r.Str("NDM_CR_LOGIN")),
+                r.Int("NPR_TASK_STATUS"), r.Int("STATUS"), r.Date("NDM_CR_DATE"), r.Str("NDM_CR_LOGIN"), r.Int("NPR_KIND")),
             p, ct: ct);
     }
 
@@ -61,8 +62,7 @@ public sealed class PeerReviewService(IDbExecutor db, INotificationService mail,
 
     public async Task<string> ReplyAsync(CurrentUser user, string documentNo, int questionId, string comment, CancellationToken ct)
     {
-        var text = comment.Trim();
-        if (text.Length == 0) throw new BadRequestException("Please put your comments here and try again.");
+        var text = ReviewText.Require(comment, "review text");
         var (firstReply, initiatorComment) = await db.InTransactionAsync(async s =>
         {
             var check = await StatusAsync(s, user, documentNo, questionId, ct, lockRow: true);
@@ -79,10 +79,12 @@ public sealed class PeerReviewService(IDbExecutor db, INotificationService mail,
             await s.ExecuteAsync(
                 "UPDATE NFA_ATTACHEMENTS SET NA_TEMP_FLAG = 1, NA_DOCUMENT_NO = @Doc WHERE NA_DOCUMENT_NO = '0' AND NA_TYPE = @Type AND CR_LOGIN = @Login",
                 new { Doc = documentNo, Type = AttachmentType.PeerAttachment, Login = user.UserName }, ct: ct);
+            var isSme = Convert.ToInt32(await s.ExecuteScalarAsync("SELECT MAX(ISNULL(NPR_KIND,0)) FROM NFA_PEER_REVIEW WHERE NPR_DOCUMENT_NO = @Doc AND NPR_QEST_ID = @Q",
+                new { Doc = documentNo, Q = questionId }, ct: ct) ?? 0) == 1;
             if (isFirst)
                 await WorkflowAudit.LogAsync(s, documentNo, WorkflowAudit.PeerRemark,
-                    $"Peer review comment submitted by {user.UserName} (review #{questionId}).",
-                    user.UserId, stage: "Peer review", remarks: text, ct: ct);
+                    $"{(isSme ? "SME" : "Peer")} review submitted by {user.UserName} (review #{questionId}).",
+                    user.UserId, stage: isSme ? "SME review" : "Peer review", remarks: text, questionId: questionId, ct: ct);
             var ic = Convert.ToString(await s.ExecuteScalarAsync(
                 "SELECT TOP(1) NPR_INITIATOR_COMMENTS FROM NFA_PEER_REVIEW WHERE NPR_DOCUMENT_NO = @Doc AND NPR_QEST_ID = @Q",
                 new { Doc = documentNo, Q = questionId }, ct: ct)) ?? string.Empty;

@@ -16,7 +16,7 @@ public sealed class AgentQueryRepository(IDbExecutor db, INfaLogService logs, IO
 {
     private const string Base =
         "SELECT A.NDM_DOCUMENT_NO, A.NDM_DOC_NUMBER, A.NDM_PROPOSAL_TEXT, A.NDM_DOC_YEAR, A.NDM_CR_DATE, A.NDM_CR_LOGIN, A.NDM_PROPOSAL_COST, " +
-        "A.NDM_OU, A.NDM_BUDGET, A.NDM_BUSINESS, ISNULL(B.NOU_OU_DESC,'') OU_NAME, ISNULL(C.NPG_DESC2, ISNULL(C.NPG_DESC,'')) DEPT_NAME, " +
+        "A.NDM_OU, A.NDM_BUDGET, A.NDM_BUSINESS, ISNULL(B.NOU_OU_DESC,'') OU_NAME, ISNULL(C.DEP_NAME, '') DEPT_NAME, " +
         "ISNULL(D.NDM_DESC,'') NFA_TYPE, ISNULL(E.NDT_DESC,'') DOC_TYPE, " +
         "CASE WHEN ISNULL(S.CHG,0) > 0 AND ISNULL(S.FLAG,0) NOT IN (5,9) THEN 7 WHEN ISNULL(S.FLAG,0) IN (1,2) THEN 1 ELSE ISNULL(S.FLAG,0) END ST, " +
         "(SELECT TOP(1) UPPER(U.NUM_USER_NAME) FROM NFA_FOR_APPROVAL P JOIN NFA_USER_MASTER U ON U.NUM_USER_ID = P.NFA_APPROVER_ID " +
@@ -25,7 +25,7 @@ public sealed class AgentQueryRepository(IDbExecutor db, INfaLogService logs, IO
         "JOIN NFA_DOCUMENT_TYPE E ON A.NDM_DOCUMENT_TYPE = E.NDT_CODE " +
         "LEFT JOIN NFA_DOCTYP_MST D ON E.FK_NDM_CODE = D.NDM_CODE " +
         "LEFT JOIN NFA_OPERATING_UNITS B ON A.NDM_OU = B.NOU_CODE " +
-        "LEFT JOIN NFA_PR_GROUP C ON A.NDM_PR_GROUP = C.NPG_CODE " +
+        "LEFT JOIN NFA_V_DEPARTMENT C ON A.NDM_PR_GROUP = C.DEP_CODE " +
         "OUTER APPLY (SELECT MAX(ISNULL(F.NFA_ACTION_FLAG,0)) FLAG, MAX(ISNULL(F.NFA_CHANGE_MODE,0)) CHG FROM NFA_FOR_APPROVAL F WHERE F.NFA_DOCUMENT_NO = A.NDM_DOCUMENT_NO) S ";
 
     public static string StatusText(int s) => s switch
@@ -38,7 +38,7 @@ public sealed class AgentQueryRepository(IDbExecutor db, INfaLogService logs, IO
         var p = new DbParams();
         var w = new List<string>();
         var ctx = await logs.UserContextAsync(user, ct);
-        if (NfaLogService.VisibilityClause(user, ctx, app.Value.AdminUserType, p) is { } visible) w.Add(visible);
+        if (OuAccess.Clause(user.UserId, ctx, app.Value.AdminUserType, AccessArea.FindNfa, p) is { } visible) w.Add(visible);
 
         if (f.DocNumbers.Count > 0) w.Add($"A.NDM_DOC_NUMBER IN ({p.AddList("Dn", f.DocNumbers.Take(20))})");
         if (f.FyStartYears.Count > 0)

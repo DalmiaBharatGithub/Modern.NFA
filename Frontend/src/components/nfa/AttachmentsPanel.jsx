@@ -8,8 +8,8 @@ import { validateAttachment } from '../../utils/validators';
 import { ATTACHMENT_RULES } from '../../utils/constants';
 import { formatDate } from '../../utils/formatters';
 
-/** Attachments tab: upload (with legacy type/size rules), download and delete. */
-export default function AttachmentsPanel({ documentNo, files = [], loading, onChanged, locked, lockMessage }) {
+/** Attachments tab: upload (with legacy type/size rules), download and delete. owner: only files of this user can be deleted. */
+export default function AttachmentsPanel({ documentNo, files = [], loading, onChanged, locked, lockMessage, owner }) {
   const toast = useToast();
   const confirm = useConfirm();
   const fileRef = useRef(null);
@@ -75,7 +75,7 @@ export default function AttachmentsPanel({ documentNo, files = [], loading, onCh
           { key: 'actions', header: '', sortable: false, className: 'text-end text-nowrap', render: (r) => (
             <div className="btn-group btn-group-sm">
               <button type="button" className="btn btn-outline-primary" title="Download" onClick={() => attachmentService.download(r).catch((e) => toast.error(e))}><i className="fa-solid fa-download" /></button>
-              <button type="button" className="btn btn-outline-danger" title="Delete" disabled={locked} onClick={() => remove(r)}><i className="fa-regular fa-trash-can" /></button>
+              <button type="button" className="btn btn-outline-danger" title="Delete" disabled={locked || (owner && String(r.createdBy).toLowerCase() !== owner.toLowerCase())} onClick={() => remove(r)}><i className="fa-regular fa-trash-can" /></button>
             </div>
           ) },
         ]}

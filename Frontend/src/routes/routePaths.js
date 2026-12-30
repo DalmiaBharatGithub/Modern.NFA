@@ -17,7 +17,12 @@ export const ROUTES = Object.freeze({
   REPORT_AGING: '/reports/aging',
   REPORT_ACTIVITY: '/reports/activity-log',
   USERS: '/admin/users',
+  SYNC_USER: '/admin/sync-user',            // import from HR4U
+  MISSING_EMPLOYEES: '/admin/missing-employees',   // HR4U report with import
+  DISCREPANCY_REPORT: '/admin/discrepancy-report',
+  SYNC_ERRORS: '/admin/sync-errors',
   AUTHORISATION: '/admin/authorisation',
+  RULES: '/admin/rules',
   SCHEDULER: '/admin/scheduler',
   ROUTING: '/admin/release-strategy',
   RELEASE_PLANS: '/admin/release-allocation',

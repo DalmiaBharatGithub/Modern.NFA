@@ -80,8 +80,20 @@ export function validateVendorAddress(v) {
   return '';
 }
 
+/**
+ * Text of a peer / SME review, a return and the reply to a return: at least 10 characters and two words, made of letters.
+ * Same rule as Backend/Services/ReviewText.cs.
+ */
+export function reviewTextError(text, what = 'review text') {
+  const t = String(text ?? '').trim();
+  const letters = (t.toLowerCase().match(/\p{L}/gu) || []);
+  const ok = t.length >= 10 && t.split(/\s+/).length >= 2 && letters.length >= 5 && new Set(letters).size >= 3;
+  return ok ? '' : `Please enter a proper ${what} (at least 10 characters and two words).`;
+}
+
 /** Approve / Return / Reject modal */
 export function validateApprovalAction(action, remarks, returnTo) {
+  if (action === 'Return' && len(remarks) && reviewTextError(remarks)) return reviewTextError(remarks, 'return text');
   if ((action === 'Return' || action === 'Reject') && !len(remarks)) return `Remarks are mandatory to ${action.toLowerCase()} an NFA.`;
   if (action === 'Return' && !returnTo) return 'Please select the user to whom the NFA is returned.';
   return '';
@@ -119,14 +131,15 @@ export function validateUserMaster(u, mode = 'new') {
 export function validateRoutingHeader(h) {
   if (!Number(h.businessId)) return 'Please select business and try again.';
   if (!Number(h.ouId)) return 'Please select operating unit and try again.';
-  if (!Number(h.prgId)) return 'Please select PR group and try again.';
+  if (!Number(h.prgId)) return 'Please select department and try again.';
   if (!Number(h.docType)) return 'Please select document type and try again.';
-  if (!Number(h.budget)) return 'Please select budgeted / non-budgeted and try again.';
+  if (!Number(h.budget)) return 'Please select the plan and try again.';
   return '';
 }
 
 /** Release strategy search: only Business and OU are mandatory (the other fields narrow the list). */
-export function validateRoutingSearch(h) {
+export function validateRoutingSearch(h, routingId = '') {
+  if (Number(routingId)) return '';   // a Routing ID alone is enough
   if (!Number(h.businessId)) return 'Please select business and try again.';
   if (!Number(h.ouId)) return 'Please select operating unit and try again.';
   return '';
@@ -140,12 +153,12 @@ export function validateRoutingLevel({ approverId, amount }, levels = []) {
   return '';
 }
 
-/** updateRouting_SWAP(): OU + activity mandatory; e-mails depending on the activity. */
+/** Switch Approver: activity, and the one or two people of the list boxes. */
 export function validateRestructure(r) {
-  if (!Number(r.activity)) return 'Please select a action and try again';
-  const mail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v ?? '').trim());
-  if (!mail(r.presentEmail)) return 'Please check present user e-mail address and try again';
-  if (Number(r.activity) !== 4 && !mail(r.otherEmail)) return 'Please check new user e-mail address and try again';
-  if (Number(r.activity) !== 4 && String(r.presentEmail).trim().toLowerCase() === String(r.otherEmail).trim().toLowerCase()) return 'Both e-mail addresses are the same, please check and try again';
+  const act = Number(r.activity);
+  if (!act) return 'Please select an activity and try again';
+  if (!Number(r.presentId)) return act === 2 || act === 3 ? 'Please select the approver to be added' : 'Please select the present approver';
+  if (act !== 4 && !Number(r.otherId)) return act === 1 ? 'Please select the new approver' : 'Please select the reference approver';
+  if (act !== 4 && Number(r.presentId) === Number(r.otherId)) return 'Both approvers are the same person, please check and try again';
   return '';
 }

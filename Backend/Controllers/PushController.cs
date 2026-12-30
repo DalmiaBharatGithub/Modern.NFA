@@ -9,6 +9,7 @@ namespace NFA.Api.Controllers;
 [Route("api/push")]
 public sealed class PushController(IPushNotificationService push) : BaseApiController
 {
+    [NFA.Api.Services.RawText]
     public sealed record PushTokenRequest(string Token);
 
     /// <summary>Whether push is switched on for this server (Firebase:Enabled).</summary>

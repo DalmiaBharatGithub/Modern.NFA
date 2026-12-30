@@ -19,9 +19,11 @@ public sealed class UserMasterRequest
     public int UniversalApprover { get; set; } = 2;
     public int Active { get; set; } = 2;
     public int UserType { get; set; }
+    /// <summary>1 = all permissions like an ADMIN. On update null = keep.</summary>
+    public int? SuperUser { get; set; }
     /// <summary>NUM_RELEASE_STRATEGY_ID = active NFA_ROUTING.NR_CODE (optional).</summary>
     public long? ReleaseStrategyId { get; set; }
-    /// <summary>Lines of the user's OU (NFA_USER_LINES). On update null = keep the current lines.</summary>
+    /// <summary>The line of the user's OU (NFA_USER_LINES), at most one. On update null = keep.</summary>
     [MaxLength(200)] public List<int>? LineIds { get; set; }
     /// <summary>Groups (NFA_USER_GROUP). On update null = keep the current groups.</summary>
     [MaxLength(100)] public List<int>? GroupIds { get; set; }
@@ -57,6 +59,16 @@ public sealed class RoutingCreateRequest : RoutingKey
     public List<RoutingLevelItem> Levels { get; set; } = [];
 }
 
+/// <summary>Switch approver in one NFA: the level (NFA_ID) with its present approver, and the new approver.</summary>
+public sealed class NfaApproverSwitchRequest
+{
+    [Required, StringLength(50)] public string DocumentNo { get; set; } = string.Empty;
+    [Range(1, long.MaxValue)] public long NfaId { get; set; }
+    [Range(1, long.MaxValue)] public long PresentApproverId { get; set; }
+    [Required(ErrorMessage = "Please enter the e-mail address of the new approver."), EmailAddress] public string NewApproverEmail { get; set; } = string.Empty;
+    [Required(ErrorMessage = "Please enter the reason."), StringLength(500)] public string Reason { get; set; } = string.Empty;
+}
+
 /// <summary>
 /// Switch approver (routing.aspx swApprover modal). Activity: 1 = swap, 2 = add after, 3 = add before, 4 = remove.
 /// Swap: PresentEmail = present approver, OtherEmail = new approver. Add: PresentEmail = approver to add, OtherEmail = preceding (after) / succeeding (before) approver.
@@ -65,7 +77,10 @@ public sealed class RoutingCreateRequest : RoutingKey
 public class RestructureRequest
 {
     [Range(1, 4, ErrorMessage = "Please select a action and try again")] public int Activity { get; set; }
-    [Required, EmailAddress] public string PresentEmail { get; set; } = string.Empty;
+    /// <summary>The two people by user id (list box) or, when 0, by e-mail address.</summary>
+    public long PresentId { get; set; }
+    public long OtherId { get; set; }
+    [EmailAddress] public string? PresentEmail { get; set; }
     public string? OtherEmail { get; set; }
 }
 
@@ -85,6 +100,8 @@ public sealed class RestructureDocumentRef
 
 public sealed class RestructureApplyRequest : RestructureRequest
 {
+    /// <summary>Add: DoA limit (Rs. Lacs) of the new approver for document types with DoA; empty = 0.</summary>
+    [Range(0, 999999999999)] public decimal? Amount { get; set; }
     [MaxLength(5000)] public List<RestructureRoutingRef> Routings { get; set; } = [];
     [MaxLength(5000)] public List<RestructureDocumentRef> Documents { get; set; } = [];
 }

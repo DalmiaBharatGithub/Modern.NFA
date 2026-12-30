@@ -52,6 +52,8 @@ public sealed class NfaResubmitRequest : NfaSaveRequest
 {
     [Required(ErrorMessage = "Please put your comments here and try again.")]
     public string ReplyText { get; set; } = string.Empty;
+    /// <summary>Approver of the return chain who receives the document; empty = the approver who started the chain.</summary>
+    public long? ResubmitToId { get; set; }
 }
 
 /// <summary>Approval matrix row (legacy createJSON(): { ID, LVL, DOC }).</summary>
@@ -72,4 +74,13 @@ public sealed class RoutingPreviewQuery
     public string? Screen { get; set; }
     /// <summary>When set, the Release Strategy ID is read from the document (NDM_RELSTR_ID) rather than the draft allocation.</summary>
     public string? DocumentNo { get; set; }
+}
+
+/// <summary>Re-approve by an approver to whom the NFA was returned. Fields that are not sent stay as they are.</summary>
+public sealed class ReApproveRequest : NfaSaveRequest
+{
+    [Required(ErrorMessage = "Please enter a proper reply and try again.")]
+    public string ReplyText { get; set; } = string.Empty;
+    /// <summary>Approver of the return chain who receives the document; empty = the approver who started the chain.</summary>
+    public long? ResubmitToId { get; set; }
 }

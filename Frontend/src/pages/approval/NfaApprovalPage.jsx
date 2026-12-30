@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
 import Modal from '../../components/common/Modal';
@@ -7,6 +7,9 @@ import FormField, { SelectInput } from '../../components/common/FormField';
 import LoadingButton from '../../components/common/LoadingButton';
 import EmptyState from '../../components/common/EmptyState';
 import StatusBadge from '../../components/common/StatusBadge';
+import Pager from '../../components/common/Pager';
+import ClarificationTab from '../../components/nfa/ClarificationTab';
+import ReApproveModal from '../../components/nfa/ReApproveModal';
 import { LoadingBlock } from '../../components/common/Loader';
 import ApprovalFilterPanel, { emptyApprovalFilters } from '../../components/nfa/ApprovalFilterPanel';
 import CustomApproverModal from '../../components/nfa/CustomApproverModal';
@@ -18,8 +21,11 @@ import { useToast } from '../../context/ToastContext';
 import { useConfirm } from '../../context/ConfirmContext';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { approvalService } from '../../services/approvalService';
+import { CHANGED_EVENT } from '../../services/notificationStream';
+import { nfaService } from '../../services/nfaService';
 import { validateApprovalAction, validateCollaboration, validateProposalSearch, validateVendorAddress, sanitizeInteger } from '../../utils/validators';
 import { formatDate, formatLacs } from '../../utils/formatters';
+import { DOC_STATUS } from '../../utils/constants';
 
 const BUCKETS = [
   { key: 'PENDING', label: 'Pending with me', icon: 'fa-solid fa-hourglass-half' },
@@ -27,6 +33,7 @@ const BUCKETS = [
   { key: 'RETURNED', label: 'Returned by me', icon: 'fa-solid fa-square-caret-left' },
   { key: 'REJECTED', label: 'Rejected by me', icon: 'fa-solid fa-square-xmark' },
 ];
+const PAGE_SIZE = 10;
 const ACTION_UI = {
   Approve: { icon: 'fa-solid fa-square-check', btn: 'success', verb: 'approved' },
   Return: { icon: 'fa-solid fa-square-caret-left', btn: 'warning', verb: 'returned' },
@@ -52,6 +59,7 @@ export default function NfaApprovalPage() {
   const [showFilter, setShowFilter] = useState(false);
   const [state, setState] = useState({ loading: true, rows: [] });
   const [reviewed, setReviewed] = useState(() => new Set());
+  const [buttons, setButtons] = useState(null); // ids of the buttons the user may use; null while they are read
 
   const [action, setAction] = useState(null); // { type, row, users, returnTo, remarks, saving }
   const [collab, setCollab] = useState(null); // { row, kind: 'Collaboration'|'SME', users, options, remark, saving }
@@ -60,33 +68,60 @@ export default function NfaApprovalPage() {
   const [printNo, setPrintNo] = useState(null);
   const [filesNo, setFilesNo] = useState(null);
   const [activityNo, setActivityNo] = useState(null);
+  const [clarify, setClarify] = useState(null); // { documentNo, loading, rows } – Return Log of a document
+  const [reApprove, setReApprove] = useState(null); // returned row that is answered and approved again
+  const [page, setPage] = useState(1);
+  // Opened from a notification or a dashboard task: ?doc=… shows exactly that document, whatever its bucket.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepDoc = searchParams.get('doc');
 
   const load = useCallback(async (b = bucket, f = filters) => {
     const err = validateProposalSearch(f.proposal, 10);
     if (err) { toast.warning(err); return; }
     setState((s) => ({ ...s, loading: true }));
-    try { setState({ loading: false, rows: await approvalService.search({ bucket: b, ...f }) }); }
+    try {
+      const rows = await approvalService.search(deepDoc ? { bucket: 'SEARCH', documentNo: deepDoc } : { bucket: b, ...f });
+      setState({ loading: false, rows });
+    }
     catch (e) { toast.error(e); setState({ loading: false, rows: [] }); }
-  }, [bucket, filters, toast]);
+  }, [bucket, filters, toast, deepDoc]);
 
-  // Deep-link from the dashboard pending-tasks list: the Pending bucket is already the default, so once rows
-  // load we just point the user to the matching document (one time).
-  const [searchParams] = useSearchParams();
-  const deepDoc = searchParams.get('doc');
-  const deepFlagged = useRef(false);
+  useEffect(() => { setPage(1); load(bucket); // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bucket, deepDoc]);
   useEffect(() => {
-    if (!deepDoc || deepFlagged.current || state.loading) return;
-    deepFlagged.current = true;
-    const row = (state.rows || []).find((r) => String(r.documentNo) === String(deepDoc));
-    toast.info(row ? `Showing ${deepDoc} — review and take action below.` : `${deepDoc} is no longer pending with you.`);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deepDoc, state.loading, state.rows]);
+    let live = true;
+    approvalService.buttons().then((b) => live && setButtons(new Set(b))).catch((e) => { if (live) { toast.error(e); setButtons(new Set()); } });
+    return () => { live = false; };
+  }, [toast, user?.userId]);
+  const can = (b) => !!buttons?.has(`nfaApproval-${b}`);
 
-  useEffect(() => { load(bucket); // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bucket]);
+  // Real time: a new activity refreshes the list quietly, but never while a window is open.
+  const windowOpen = !!(action || collab || tsm || forwardRow || printNo || filesNo || activityNo || clarify || reApprove || showFilter);
+  useEffect(() => {
+    if (windowOpen) return undefined;
+    let live = true;
+    const refresh = () => approvalService.search(deepDoc ? { bucket: 'SEARCH', documentNo: deepDoc } : { bucket, ...filters })
+      .then((rows) => { if (live) setState((s) => (s.loading ? s : { loading: false, rows })); }).catch(() => {});
+    window.addEventListener(CHANGED_EVENT, refresh);
+    return () => { live = false; window.removeEventListener(CHANGED_EVENT, refresh); };
+  }, [windowOpen, bucket, filters, deepDoc]);
+
+  const showAll = () => setSearchParams({}, { replace: true });
+
+  const lastPage = Math.max(1, Math.ceil(state.rows.length / PAGE_SIZE));
+  const currentPage = Math.min(page, lastPage);   // the last document of the last page may just have been approved
+  const pageRows = state.rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const goTo = (n) => { setPage(n); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+
+  const openClarification = async (documentNo) => {
+    setClarify({ documentNo, loading: true, rows: [] });
+    try { const rows = await nfaService.returnLog(documentNo); setClarify((c) => c && { ...c, loading: false, rows }); }
+    catch (e) { toast.error(e); setClarify(null); }
+  };
 
   const review = (row) => { setReviewed((s) => new Set(s).add(row.documentNo)); setPrintNo(row.documentNo); };
-  const needsReview = (row) => row.initials === 'CC' && !reviewed.has(row.documentNo);
+  // Without the Review button the document cannot be opened here, so it cannot be required either.
+  const needsReview = (row) => row.initials === 'CC' && can('review') && !reviewed.has(row.documentNo);
 
   const openAction = async (type, row) => {
     if (needsReview(row)) { toast.warning('Please review the document and try again'); return; }
@@ -146,31 +181,40 @@ export default function NfaApprovalPage() {
 
       <div className="nfa-segment mb-3" role="tablist">
         {BUCKETS.map((b) => (
-          <button key={b.key} type="button" role="tab" aria-selected={bucket === b.key} className={`nfa-segment-btn ${bucket === b.key ? 'active' : ''}`} onClick={() => { setBucket(b.key); setShowFilter(false); }}>
+          <button key={b.key} type="button" role="tab" aria-selected={!deepDoc && bucket === b.key} className={`nfa-segment-btn ${!deepDoc && bucket === b.key ? 'active' : ''}`} onClick={() => { setBucket(b.key); setShowFilter(false); if (deepDoc) showAll(); }}>
             <i className={b.icon} /><span>{b.label}</span>
           </button>
         ))}
       </div>
 
-      <ApprovalFilterPanel show={showFilter} value={filters} onChange={setFilters} onClose={() => setShowFilter(false)} onApply={() => { load(bucket, filters); setShowFilter(false); }} />
+      <ApprovalFilterPanel show={showFilter} value={filters} onChange={setFilters} onClose={() => setShowFilter(false)} onApply={() => { setPage(1); if (deepDoc) showAll(); else load(bucket, filters); setShowFilter(false); }} />
+      {deepDoc && (
+        <div className="alert alert-info d-flex flex-wrap align-items-center gap-2 py-2">
+          <span><i className="fa-solid fa-circle-info me-1" />Showing <strong>{deepDoc}</strong>{!state.loading && (state.rows.length === 0 ? ' – it is not waiting for you and you have not acted on it yet.' : state.rows.some((r) => r.bucket === 'PENDING') ? ' – waiting for your decision.' : ' – no action is needed from you now.')}</span>
+          <button type="button" className="btn btn-sm btn-outline-primary ms-auto" onClick={showAll}>Show all documents</button>
+        </div>
+      )}
 
       {state.loading ? <LoadingBlock rows={5} /> : state.rows.length === 0 ? (
-        <div className="card nfa-card"><EmptyState icon="fa-solid fa-inbox" title={bucket === 'PENDING' ? 'You are all caught up!' : 'No documents found'} message="There are no NFAs in this bucket for the selected filters." /></div>
-      ) : state.rows.map((r) => {
+        <div className="card nfa-card"><EmptyState icon="fa-solid fa-inbox" title={bucket === 'PENDING' && !deepDoc ? 'You are all caught up!' : 'No documents found'} message="There are no NFAs in this bucket for the selected filters." /></div>
+      ) : pageRows.map((r) => {
         const pending = r.bucket === 'PENDING';
+        const returned = pending && Number(r.changeMode) > 0;   // an approver above returned it to me
         return (
-          <article key={r.nfaId} className={`card nfa-card nfa-approval-card mb-3 ${pending ? 'is-pending' : r.bucket === 'RETURNED' ? 'is-returned' : r.status === 5 ? 'is-rejected' : 'is-approved'}`}>
+          <article key={r.nfaId} className={`card nfa-card nfa-approval-card mb-3 ${returned ? 'is-returned' : pending ? 'is-pending' : r.bucket === 'RETURNED' ? 'is-returned' : r.status === 5 ? 'is-rejected' : 'is-approved'}`}>
             <div className="card-header d-flex flex-wrap align-items-center gap-2">
               <i className="fa-solid fa-laptop-file text-primary" />
               <strong className="me-2">{r.documentNo}</strong>
-              <StatusBadge status={r.bucket === 'RETURNED' ? 7 : r.status} />
+              <StatusBadge status={returned || r.bucket === 'RETURNED' ? DOC_STATUS.RETURNED : r.status} />
               {reviewed.has(r.documentNo) && <span className="badge text-bg-light border"><i className="fa-regular fa-eye me-1" />Reviewed</span>}
               <span className="ms-auto small text-body-secondary">{r.docTypeName}</span>
             </div>
             <div className="card-body">
               <div className="row g-2">
                 <Field icon="fa fa-folder" label="NFA Type">{r.nfaTypeName}</Field>
-                <Field icon="fa-solid fa-indian-rupee-sign" label="Cost (Lacs)">{formatLacs(r.cost)}</Field>
+                {r.initials === 'CC' && r.quantity
+                  ? <Field icon="fa-solid fa-indian-rupee-sign" label="Cost (Lacs) | Qty (MT)">{formatLacs(r.cost)} | {r.quantity}</Field>
+                  : <Field icon="fa-solid fa-indian-rupee-sign" label="Cost (Lacs)">{formatLacs(r.cost)}</Field>}
                 <Field icon="fa-solid fa-money-bill-wheat" label="Financial Year">{r.financialYear}</Field>
                 <Field icon="fa-solid fa-calendar-days" label="Date">{formatDate(r.createdOn)}</Field>
                 <Field icon="fa fa-user-circle" label="NFA Owner">{r.owner}</Field>
@@ -182,21 +226,26 @@ export default function NfaApprovalPage() {
               </div>
             </div>
             <div className="card-footer nfa-approval-actions">
-              {pending && (r.hrRepresentation
-                ? <button className="btn btn-sm btn-primary" onClick={() => { if (needsReview(r)) { toast.warning('Please review the document and try again'); return; } setForwardRow(r); }}><i className="fas fa-forward me-1" />Forward</button>
-                : <button className="btn btn-sm btn-success" onClick={() => openAction('Approve', r)}><i className="fa-solid fa-square-check me-1" />Approve</button>)}
-              {pending && <button className="btn btn-sm btn-warning" onClick={() => openAction('Return', r)}><i className="fa-solid fa-square-caret-left me-1" />Return</button>}
-              {pending && <button className="btn btn-sm btn-danger" onClick={() => openAction('Reject', r)}><i className="fa-solid fa-square-xmark me-1" />Reject</button>}
-              <button className="btn btn-sm btn-outline-secondary" onClick={() => review(r)}><i className="fa fa-print me-1" />Review</button>
-              <button className="btn btn-sm btn-outline-secondary" onClick={() => setActivityNo(r.documentNo)}><i className="fa-solid fa-clock-rotate-left me-1" />Activity</button>
-              {r.attachments > 0 && <button className="btn btn-sm btn-outline-secondary" onClick={() => setFilesNo(r.documentNo)}><i className="fa fa-paperclip me-1" />Files</button>}
-              {pending && <button className="btn btn-sm btn-outline-primary" onClick={() => openCollab(r, 'Collaboration')}><i className="fa-solid fa-handshake-angle me-1" />Collaboration</button>}
-              {pending && r.smeInitiator && <button className="btn btn-sm btn-outline-primary" onClick={() => openCollab(r, 'SME')}><i className="fa-solid fa-user-secret me-1" />SME Review</button>}
-              {pending && r.tsmEnabled && <button className="btn btn-sm btn-outline-primary" onClick={() => openTsm(r)}><i className="fa-solid fa-user-tie me-1" />TSM</button>}
+              {returned && can('reapprove') && <button className="btn btn-sm btn-success" onClick={() => { if (needsReview(r)) { toast.warning('Please review the document and try again'); return; } setReApprove(r); }}><i className="fa-solid fa-reply me-1" />Re-Approve</button>}
+              {pending && !returned && (r.hrRepresentation
+                ? can('forward') && <button className="btn btn-sm btn-primary" onClick={() => { if (needsReview(r)) { toast.warning('Please review the document and try again'); return; } setForwardRow(r); }}><i className="fas fa-forward me-1" />Forward</button>
+                : can('approve') && <button className="btn btn-sm btn-success" onClick={() => openAction('Approve', r)}><i className="fa-solid fa-square-check me-1" />Approve</button>)}
+              {pending && can('return') && <button className="btn btn-sm btn-warning" onClick={() => openAction('Return', r)}><i className="fa-solid fa-square-caret-left me-1" />Return</button>}
+              {pending && can('reject') && <button className="btn btn-sm btn-danger" onClick={() => openAction('Reject', r)}><i className="fa-solid fa-square-xmark me-1" />Reject</button>}
+              {can('review') && <button className="btn btn-sm btn-outline-secondary" onClick={() => review(r)}><i className="fa fa-print me-1" />Review</button>}
+              {can('activity') && <button className="btn btn-sm btn-outline-secondary" onClick={() => setActivityNo(r.documentNo)}><i className="fa-solid fa-clock-rotate-left me-1" />Activity</button>}
+              {can('clarification') && <button className="btn btn-sm btn-outline-secondary" onClick={() => openClarification(r.documentNo)}><i className="fa-regular fa-circle-question me-1" />Clarification</button>}
+              {r.attachments > 0 && can('files') && <button className="btn btn-sm btn-outline-secondary" onClick={() => setFilesNo(r.documentNo)}><i className="fa fa-paperclip me-1" />Files</button>}
+              {pending && can('collaboration') && <button className="btn btn-sm btn-outline-primary" onClick={() => openCollab(r, 'Collaboration')}><i className="fa-solid fa-handshake-angle me-1" />Collaboration</button>}
+              {pending && can('sme') && <button className="btn btn-sm btn-outline-primary" onClick={() => openCollab(r, 'SME')}><i className="fa-solid fa-user-secret me-1" />SME Review</button>}
+              {pending && r.tsmEnabled && can('tsm') && <button className="btn btn-sm btn-outline-primary" onClick={() => openTsm(r)}><i className="fa-solid fa-user-tie me-1" />TSM</button>}
             </div>
           </article>
         );
       })}
+      {!state.loading && <Pager page={currentPage} pageSize={PAGE_SIZE} total={state.rows.length} onChange={goTo} />}
+
+      <ReApproveModal row={reApprove} onClose={() => setReApprove(null)} onDone={() => { setReApprove(null); load(); }} />
 
       {/* Approve / Return / Reject */}
       <Modal show={!!action} onClose={() => setAction(null)} size="lg" icon={action && ACTION_UI[action.type].icon} title={action && `${action.type} · ${action.row.documentNo}`}
@@ -259,6 +308,10 @@ export default function NfaApprovalPage() {
       <CustomApproverModal show={!!forwardRow} onClose={() => setForwardRow(null)} title={`Forward NFA · ${forwardRow?.documentNo || ''}`} docType="14"
         loadCandidates={() => approvalService.forwardCandidates({ documentNo: forwardRow?.documentNo })}
         onConfirm={async (list) => { await approvalService.forward(forwardRow.nfaId, list); toast.success('NFA forwarded successfully'); load(); }} />
+      <Modal show={!!clarify} onClose={() => setClarify(null)} size="lg" icon="fa-regular fa-circle-question" title={clarify && `Clarification · ${clarify.documentNo}`}
+        footer={<button className="btn btn-light" onClick={() => setClarify(null)}>Close</button>}>
+        {clarify && <ClarificationTab rows={clarify.rows} loading={clarify.loading} />}
+      </Modal>
       {/* Activity log / workflow history — visible to every approver in the chain */}
       <Modal show={!!activityNo} onClose={() => setActivityNo(null)} size="lg" scrollable icon="fa-solid fa-clock-rotate-left" title={activityNo ? `Activity log · ${activityNo}` : ''}
         footer={<button className="btn btn-light" onClick={() => setActivityNo(null)}>Close</button>}>

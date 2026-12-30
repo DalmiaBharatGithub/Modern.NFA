@@ -21,6 +21,13 @@ httpClient.interceptors.request.use(async (config) => {
   return config;
 });
 
+// IIS with WebDAV and some proxies refuse PUT and DELETE (405 / 501). The API accepts them as POST with this header (MethodOverrideMiddleware).
+const OVERRIDE = 'X-HTTP-Method-Override';
+const OVERRIDABLE = ['put', 'delete', 'patch'];
+let overrideMethods = false;   // set after the first refusal, until the page is loaded again
+const asPost = (config) => { config.headers[OVERRIDE] = String(config.method).toUpperCase(); config.method = 'post'; return config; };
+httpClient.interceptors.request.use((config) => (overrideMethods && OVERRIDABLE.includes(String(config.method).toLowerCase()) ? asPost(config) : config));
+
 let refreshing = null;
 // 401 from these calls means "wrong credentials / no session" – never try a refresh for them.
 const NO_REFRESH = ['/auth/ldap/login', '/auth/sso/exchange', '/auth/refresh', '/auth/logout'];
@@ -41,6 +48,11 @@ httpClient.interceptors.response.use(
     const original = error.config || {};
     const status = error.response?.status ?? 0;
     const body = error.response?.data;
+
+    if ([405, 501].includes(status) && !body?.message && OVERRIDABLE.includes(String(original.method).toLowerCase())) {
+      overrideMethods = true;
+      return httpClient(asPost(original));   // the request was refused before the API saw it, so nothing is done twice
+    }
 
     // One silent refresh attempt on 401: the HttpOnly refresh cookie (LDAP and SSO sessions) re-issues the API JWT.
     if (status === 401 && !original._retried && !NO_REFRESH.some((u) => String(original.url).includes(u))) {

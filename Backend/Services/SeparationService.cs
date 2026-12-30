@@ -3,6 +3,7 @@ using NFA.Api.Data;
 using NFA.Api.DTOs;
 using NFA.Api.Interfaces;
 using NFA.Api.Models;
+using NFA.Api.Services.Scheduler;
 
 namespace NFA.Api.Services;
 
@@ -18,6 +19,30 @@ public sealed class SeparationService(IDbExecutor db, INotificationService notif
     private const string PendingPredicate =
         "F.NFA_APPROVER_ID = U.NUM_USER_ID AND F.NFA_APPROVER_LEVEL > 0 AND F.NFA_ACTION_FLAG IN (0, 1)";
 
+    // Both statements are also shown on the Scheduler screen.
+    internal static string SeparatingSql(EmployeeMasterOptions o)
+    {
+        var tbl = o.MirrorTable;                       // e.g. dbo.employee_master (trusted config)
+        var mail = Q(o.Columns.Email);
+        var lwd = Q(o.Columns.LastWorkingDate);
+        return "SELECT U.NUM_USER_ID, U.NUM_USER_CODE, dbo.CamelCase(U.NUM_USER_NAME) NM, U.NUM_USER_MAIL, " +
+            "CONVERT(varchar(10), E.LWD, 105) LWD, DATEDIFF(day, CAST(GETDATE() AS date), CAST(E.LWD AS date)) DAYS_LEFT, " +
+            $"(SELECT COUNT(*) FROM NFA_FOR_APPROVAL F WHERE {PendingPredicate}) PENDING " +
+            "FROM NFA_USER_MASTER U " +
+            $"JOIN (SELECT {mail} MAIL, MIN({lwd}) LWD FROM {tbl} WHERE {lwd} IS NOT NULL GROUP BY {mail}) E " +
+            "ON LTRIM(RTRIM(E.MAIL)) = LTRIM(RTRIM(U.NUM_USER_MAIL)) AND LEN(LTRIM(RTRIM(E.MAIL))) > 0 " +
+            "WHERE CAST(E.LWD AS date) <= DATEADD(day, 7, CAST(GETDATE() AS date)) " +
+            $"AND EXISTS (SELECT 1 FROM NFA_FOR_APPROVAL F WHERE {PendingPredicate}) " +
+            "ORDER BY E.LWD";
+    }
+    internal const string StuckSql =
+        "SELECT F.NFA_DOCUMENT_NO DOC, F.NFA_APPROVER_LEVEL LVL, LTRIM(RTRIM(U.NUM_USER_NAME)) NM, ISNULL(M.NDM_OU, 0) OU " +
+        "FROM NFA_FOR_APPROVAL F " +
+        "JOIN NFA_USER_MASTER U ON U.NUM_USER_ID = F.NFA_APPROVER_ID " +
+        "JOIN NFA_DOCUMENT_MASTER M ON M.NDM_DOCUMENT_NO = F.NFA_DOCUMENT_NO " +
+        "WHERE F.NFA_APPROVER_LEVEL > 0 AND F.NFA_ACTION_FLAG = 1 AND ISNULL(U.NUM_USER_ACTIVE, 0) <> 1 " +
+        "ORDER BY F.NFA_DOCUMENT_NO";
+
     private static string Q(string identifier)
     {
         foreach (var ch in identifier)
@@ -28,20 +53,8 @@ public sealed class SeparationService(IDbExecutor db, INotificationService notif
     public async Task<IReadOnlyList<SeparatingApproverDto>> ListAsync(CancellationToken ct)
     {
         var o = emp.Value;
-        var tbl = o.MirrorTable;                       // e.g. dbo.employee_master (trusted config)
-        var mail = Q(o.Columns.Email);
-        var lwd = Q(o.Columns.LastWorkingDate);
-
         var people = await db.QueryAsync(
-            "SELECT U.NUM_USER_ID, U.NUM_USER_CODE, dbo.CamelCase(U.NUM_USER_NAME) NM, U.NUM_USER_MAIL, " +
-            "CONVERT(varchar(10), E.LWD, 105) LWD, DATEDIFF(day, CAST(GETDATE() AS date), CAST(E.LWD AS date)) DAYS_LEFT, " +
-            $"(SELECT COUNT(*) FROM NFA_FOR_APPROVAL F WHERE {PendingPredicate}) PENDING " +
-            "FROM NFA_USER_MASTER U " +
-            $"JOIN (SELECT {mail} MAIL, MIN({lwd}) LWD FROM {tbl} WHERE {lwd} IS NOT NULL GROUP BY {mail}) E " +
-            "ON LTRIM(RTRIM(E.MAIL)) = LTRIM(RTRIM(U.NUM_USER_MAIL)) AND LEN(LTRIM(RTRIM(E.MAIL))) > 0 " +
-            "WHERE CAST(E.LWD AS date) <= DATEADD(day, 7, CAST(GETDATE() AS date)) " +
-            $"AND EXISTS (SELECT 1 FROM NFA_FOR_APPROVAL F WHERE {PendingPredicate}) " +
-            "ORDER BY E.LWD",
+            SeparatingSql(o),
             r => (Id: r.Long("NUM_USER_ID"), Code: r.Long("NUM_USER_CODE"), Name: r.Str("NM"), Mail: r.Str("NUM_USER_MAIL"),
                   Lwd: r.Str("LWD"), Days: r.Int("DAYS_LEFT"), Pending: r.Int("PENDING")), ct: ct);
         if (people.Count == 0) return [];
@@ -61,9 +74,12 @@ public sealed class SeparationService(IDbExecutor db, INotificationService notif
 
     public async Task<int> NotifyAsync(CancellationToken ct)
     {
+        JobProgress.Step(SchedulerTasks.FindSeparating);
         var list = await ListAsync(ct);
         // Prior 7 days: upcoming separation within the next week (already-separated stays on the menu but is not re-mailed).
         var due = list.Where(x => x.DaysLeft is >= 0 and <= 7 && x.PendingCount > 0).ToList();
+        var n = 0;
+        if (due.Count > 0) JobProgress.Step(SchedulerTasks.QueueMails);
         foreach (var a in due)
         {
             var tokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -73,10 +89,11 @@ public sealed class SeparationService(IDbExecutor db, INotificationService notif
                 ["LastWorkingDate"] = a.LastWorkingDate,
                 ["PendingCount"] = a.PendingCount.ToString(),
                 ["PendingList"] = a.PendingDocs.Count == 0 ? string.Empty
-                    : "<ul>" + string.Concat(a.PendingDocs.Select(d => $"<li>{d}</li>")) + "</ul>",
+                    : "<ul>" + string.Concat(a.PendingDocs.Select(d => $"<li>{System.Net.WebUtility.HtmlEncode(d)}</li>")) + "</ul>",
             };
             await notify.QueueDirectAsync("SEPARATION OF APPROVER", $"SEP-{a.UserCode}",
                 [(a.Name, a.Mail)], [], tokens, ct);
+            JobProgress.Count(++n, due.Count);
         }
         if (due.Count > 0) logger.LogInformation("Separation notices queued for {Count} approver(s)", due.Count);
         return due.Count;
@@ -89,46 +106,21 @@ public sealed class SeparationService(IDbExecutor db, INotificationService notif
     /// </summary>
     public async Task<int> NotifyStuckByInactiveApproverAsync(CancellationToken ct)
     {
+        JobProgress.Step(SchedulerTasks.FindStuck);
         var stuck = await db.QueryAsync(
-            "SELECT F.NFA_DOCUMENT_NO DOC, F.NFA_APPROVER_LEVEL LVL, LTRIM(RTRIM(U.NUM_USER_NAME)) NM, ISNULL(M.NDM_OU, 0) OU " +
-            "FROM NFA_FOR_APPROVAL F " +
-            "JOIN NFA_USER_MASTER U ON U.NUM_USER_ID = F.NFA_APPROVER_ID " +
-            "JOIN NFA_DOCUMENT_MASTER M ON M.NDM_DOCUMENT_NO = F.NFA_DOCUMENT_NO " +
-            "WHERE F.NFA_APPROVER_LEVEL > 0 AND F.NFA_ACTION_FLAG = 1 AND ISNULL(U.NUM_USER_ACTIVE, 0) <> 1 " +
-            "ORDER BY F.NFA_DOCUMENT_NO",
+            StuckSql,
             r => (Doc: r.Str("DOC"), Lvl: r.Int("LVL"), Nm: r.Str("NM"), Ou: r.Long("OU")), ct: ct);
 
-        var alerted = 0;
+        int alerted = 0, n = 0;
+        if (stuck.Count > 0) JobProgress.Step(SchedulerTasks.QueueMails);
         foreach (var d in stuck)
+        {
+            JobProgress.Count(n++, stuck.Count);
             if (await MdmNotify.AlertAsync(db, notify, d.Doc, d.Ou, d.Nm, $"L{d.Lvl}", "stuck at the current level (approver separated)", ct) > 0)
                 alerted++;
+        }
 
         if (stuck.Count > 0) logger.LogInformation("MDM alerts queued for {Count} stuck document(s) (separated approver).", alerted);
         return alerted;
-    }
-}
-
-/// <summary>Daily background job that queues separation notices (approvers separating within the next 7 days).</summary>
-public sealed class SeparationNoticeService(IServiceScopeFactory scopes, IOptions<NotificationOptions> options,
-    ILogger<SeparationNoticeService> logger) : BackgroundService
-{
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        if (!options.Value.Enabled) return;
-        // First run shortly after startup, then once a day.
-        try { await Task.Delay(TimeSpan.FromMinutes(2), stoppingToken); } catch (OperationCanceledException) { return; }
-        using var timer = new PeriodicTimer(TimeSpan.FromHours(24));
-        do
-        {
-            try
-            {
-                using var scope = scopes.CreateScope();
-                var svc = scope.ServiceProvider.GetRequiredService<ISeparationService>();
-                await svc.NotifyAsync(stoppingToken);
-                await svc.NotifyStuckByInactiveApproverAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) { break; }
-            catch (Exception ex) { logger.LogError(ex, "Separation notice cycle failed"); }
-        } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 }

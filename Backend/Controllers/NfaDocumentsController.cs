@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using NFA.Api.DTOs;
 using NFA.Api.Interfaces;
 using NFA.Api.Models;
@@ -13,16 +14,19 @@ public sealed class NfaDocumentsController(INfaDocumentService documents, IUserD
     /// <summary>Mail communication log (NFA_COMMUNICATION) for an NFA — the compose "Comm" tab.</summary>
     [HttpGet("documents/{documentNo}/communications")]
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<MailCommunicationDto>>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> Communications([FromRoute] string documentNo, CancellationToken ct) =>
-        Envelope(await notifications.CommunicationsAsync(DocumentNo(documentNo), ct));
+    public async Task<IActionResult> Communications([FromRoute] string documentNo, CancellationToken ct)
+    {
+        var no = await ReadableAsync(documentNo, ct);
+        return Envelope(await notifications.CommunicationsAsync(no, ct));
+    }
 
-    /// <summary>My NFAs for a screen (docGrid). nfaType narrows the General NFA screen to CAPEX (1) or OPEX (2).</summary>
+    /// <summary>My NFAs for a screen (docGrid). nfaType narrows the General NFA screen to CAPEX (1) or OPEX (2); custom = Custom NFA documents only.</summary>
     [HttpGet("documents/mine")]
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<NfaListItemDto>>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> Mine([FromQuery] string screen, [FromQuery] int? nfaType, CancellationToken ct)
+    public async Task<IActionResult> Mine([FromQuery] string screen, [FromQuery] int? nfaType, [FromQuery] bool custom, CancellationToken ct)
     {
-        await EnsureScreenAsync(screen, ct, nfaType: nfaType);
-        return Envelope(await documents.MyDocumentsAsync(CurrentUser, screen, nfaType, ct));
+        await EnsureScreenAsync(screen, ct, nfaType: nfaType, custom: custom);
+        return Envelope(await documents.MyDocumentsAsync(CurrentUser, screen, nfaType, custom, ct));
     }
 
     [HttpGet("documents/{documentNo}")]
@@ -97,6 +101,24 @@ public sealed class NfaDocumentsController(INfaDocumentService documents, IUserD
         return Envelope(await documents.ClarificationsAsync(no, ct));
     }
 
+    /// <summary>Return Log: every return, reply and resubmission of the document, oldest first (Clarification tab).</summary>
+    [HttpGet("documents/{documentNo}/return-log")]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<ReturnLogDto>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ReturnLog([FromRoute] string documentNo, CancellationToken ct)
+    {
+        var no = await ReadableAsync(documentNo, ct);
+        return Envelope(await documents.ReturnLogAsync(no, ct));
+    }
+
+    /// <summary>Open returns for the reply / re-approve window: question addressed to the user and the approvers it can be sent to.</summary>
+    [HttpGet("documents/{documentNo}/return-chain")]
+    [ProducesResponseType(typeof(ApiResponse<ReturnChainDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ReturnChain([FromRoute] string documentNo, CancellationToken ct)
+    {
+        var no = await ReadableAsync(documentNo, ct);
+        return Envelope(await documents.ReturnChainAsync(CurrentUser, no, ct));
+    }
+
     /// <summary>Requirement 4 — advisory AI/heuristic validation of a clarification response before submit.
     /// Advisory only: it never changes the response or the approval outcome.</summary>
     [HttpPost("documents/{documentNo}/validate-clarification")]
@@ -125,7 +147,7 @@ public sealed class NfaDocumentsController(INfaDocumentService documents, IUserD
     }
 
     /// <summary>Send a reminder e-mail to the approver currently holding the document.</summary>
-    [HttpPost("documents/{documentNo}/remind")]
+    [HttpPost("documents/{documentNo}/remind"), EnableRateLimiting("mail")]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Remind([FromRoute] string documentNo, [FromBody] RemindRequest request, CancellationToken ct)
     {
@@ -152,11 +174,14 @@ public sealed class NfaDocumentsController(INfaDocumentService documents, IUserD
     /// <summary>Release strategy ID (NFA_ROUTING.NR_CODE), its highest DoA amount (Lacs) and whether the type is DoA-governed (NDT_DOA_FLAG = 1) for the creator's business / OU / PRG with the chosen type and plan.</summary>
     [HttpGet("routing/info")]
     [ProducesResponseType(typeof(ApiResponse<RoutingInfoDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> RoutingInfo([FromQuery] RoutingPreviewQuery query, CancellationToken ct) =>
-        Envelope(await documents.RoutingInfoAsync(CurrentUser, query, ct));
+    public async Task<IActionResult> RoutingInfo([FromQuery] RoutingPreviewQuery query, CancellationToken ct)
+    {
+        if (!string.IsNullOrWhiteSpace(query.DocumentNo)) await ReadableAsync(query.DocumentNo, ct);
+        return Envelope(await documents.RoutingInfoAsync(CurrentUser, query, ct));
+    }
 
     /// <summary>Envelope action: request allocation of a release strategy that is present but not allocated to the creator.</summary>
-    [HttpPost("routing/request-allocation")]
+    [HttpPost("routing/request-allocation"), EnableRateLimiting("mail")]
     [ProducesResponseType(typeof(ApiResponse<string>), StatusCodes.Status200OK)]
     public async Task<IActionResult> RequestAllocation([FromBody] RequestAllocationDto request, CancellationToken ct)
     {
@@ -183,8 +208,9 @@ public sealed class NfaDocumentsController(INfaDocumentService documents, IUserD
     /// Screen permission. Commercial screens: their own form id (Packing Bag and Fuel &amp; Coal are independent).
     /// General NFA (compose): Manufacturing (Capex) for NFA type 1, Manufacturing (Opex) for type 2 – the type comes from the
     /// query, the document type or the saved document; when it cannot be determined, either form is enough.
+    /// Custom NFA (Rule 8): a custom document type and the Custom NFA list need their own form.
     /// </summary>
-    private async Task EnsureScreenAsync(string? screen, CancellationToken ct, int? nfaType = null, int docType = 0, string? documentNo = null)
+    private async Task EnsureScreenAsync(string? screen, CancellationToken ct, int? nfaType = null, int docType = 0, string? documentNo = null, bool? custom = null)
     {
         if (string.IsNullOrWhiteSpace(screen) || !(screen == Forms.Compose || Forms.Commercial.Contains(screen)))
             throw new BadRequestException("Unknown NFA screen.");
@@ -195,7 +221,12 @@ public sealed class NfaDocumentsController(INfaDocumentService documents, IUserD
             var type = nfaType
                 ?? (docType > 0 ? await screens.NfaTypeOfDocTypeAsync(docType, ct) : null)
                 ?? (!string.IsNullOrWhiteSpace(documentNo) ? await screens.NfaTypeOfDocumentAsync(documentNo, ct) : null);
-            forms = type is int t && Forms.ComposeFormFor(t) is { } f ? [f] : [Forms.MfgCapex, Forms.MfgOpex];
+            if (custom == true || (docType > 0 ? await screens.IsCustomDocTypeAsync(docType, ct) : !string.IsNullOrWhiteSpace(documentNo) && await screens.IsCustomDocumentAsync(documentNo, ct)))
+                forms = [Forms.CustomDocument];
+            else if (type is int t && Forms.ComposeFormFor(t) is { } f)
+                forms = [f];
+            else
+                forms = docType <= 0 && string.IsNullOrWhiteSpace(documentNo) ? [Forms.MfgCapex, Forms.MfgOpex, Forms.CustomDocument] : [Forms.MfgCapex, Forms.MfgOpex];
         }
         foreach (var f in forms)
             if (await directory.HasAccessAsync(CurrentUser, f, ct)) return;

@@ -18,7 +18,7 @@ export const users = [
 export const demoUser = {
   userId: 1001, userCode: 50231, userName: 'Santosh Dash', email: 'santosh.dash@example.com',
   businessId: 1, businessName: 'Cement', ouId: 11, ouName: 'Corporate Office', prgId: 201, deptName: 'Information Technology', prgName: 'IT',
-  userType: 4, userTypeName: 'Administrator', roles: ['NFA.User', 'NFA.Approver', 'NFA.Admin'],
+  userType: 4, userTypeName: 'Admin', roles: ['NFA.User', 'NFA.Approver', 'NFA.Admin'],
 };
 
 export const operatingUnits = [
@@ -91,7 +91,7 @@ export const approvalInbox = documents.filter((x) => x.status !== DOC_STATUS.DRA
   hrRepresentation: i === 2, // shows "Forward" (NUM_HR_REPRESENTATION > 0)
   smeInitiator: i % 2 === 0,
   tsmEnabled: x.docType === 301,
-  changeMode: 0,
+  changeMode: x.status === DOC_STATUS.UNDER_APPROVAL && i % 3 === 0 ? 1 : 0,
   proposalText: `${x.title}. The proposal has been evaluated by the department and is recommended for approval as per DOA.`,
 }));
 
@@ -104,6 +104,18 @@ export const approvalLevels = (docNo) => [
 export const clarifications = [
   { initiatedOn: d(4), initiatedBy: 'ANITA RAO', comment: 'Please share vendor comparison sheet for the three shortlisted bidders.', repliedOn: d(3), repliedBy: 'SANTOSH DASH', reply: 'Comparison sheet uploaded under Attachments (file 2).' },
 ];
+/** NFA_RETURN_LOG: D returned to C, C returned to the creator, the creator resubmitted directly to D. */
+export const returnLog = [
+  { id: 1, cycle: 1, action: 'RETURN', by: 'DEEPAK NAIR', byLevel: 3, to: 'CHITRA IYER', remark: 'Please confirm the vendor comparison.', initialApprover: 'DEEPAK NAIR', skipped: null, date: d(6) },
+  { id: 2, cycle: 1, action: 'RETURN', by: 'CHITRA IYER', byLevel: 2, to: 'SANTOSH DASH', remark: 'Attach the third quotation.', initialApprover: 'DEEPAK NAIR', skipped: null, date: d(5) },
+  { id: 3, cycle: 1, action: 'RESUBMIT', by: 'SANTOSH DASH', byLevel: 0, to: 'DEEPAK NAIR', remark: 'Third quotation attached, comparison updated.', initialApprover: 'DEEPAK NAIR', skipped: 'CHITRA IYER', date: d(4) },
+];
+/** Open returns of a document (reply / re-approve window). */
+export const returnChain = { returnedBy: 'CHITRA IYER', question: 'Attach the third quotation.', steps: [
+  { approverId: 1007, name: 'DEEPAK NAIR', level: 3, returnedTo: 'CHITRA IYER', remark: 'Please confirm the vendor comparison.', date: d(6), isDefault: true },
+  { approverId: 1006, name: 'CHITRA IYER', level: 2, returnedTo: 'SANTOSH DASH', remark: 'Attach the third quotation.', date: d(5), isDefault: false },
+] };
+export const isCustomType = (code) => !!documentTypes.find((t) => t.code === Number(code))?.isCustom;
 export const collaborations = [
   { initiatedOn: d(5), initiatedBy: 'RAKESH MEHTA', comment: 'Finance view on payback assumptions?', repliedOn: d(4), repliedBy: 'PRIYA NAIR', reply: 'Payback of 26 months is reasonable at current fuel prices.' },
 ];
@@ -114,9 +126,11 @@ export let attachments = [
 ];
 
 export const peerReviews = [
-  { code: 1, documentNo: documents[0].documentNo, questionId: 1, proposal: documents[0].title, initiator: 'RAKESH MEHTA', initiatedOn: d(3), initiatorComment: 'Please validate the steam generation numbers used for the gain computation.', reviewer: 'SANTOSH DASH', reviewedOn: null, reviewerComment: '', taskStatus: 0, docStatus: 2, createdOn: documents[0].createdOn, createdBy: 'SANTOSH DASH' },
-  { code: 2, documentNo: documents[3].documentNo, questionId: 1, proposal: documents[3].title, initiator: 'ANITA RAO', initiatedOn: d(6), initiatorComment: 'Is the 4.5% price increase in line with the market index?', reviewer: 'SANTOSH DASH', reviewedOn: d(5), reviewerComment: 'Yes, aligned with the polymer price index for the quarter.', taskStatus: 1, docStatus: 2, createdOn: documents[3].createdOn, createdBy: 'ANITA RAO' },
-  { code: 3, documentNo: documents[6].documentNo, questionId: 2, proposal: documents[6].title, initiator: 'VIKRAM SINGH', initiatedOn: d(35), initiatorComment: 'Quality track record of alternate supplier?', reviewer: 'SANTOSH DASH', reviewedOn: d(33), reviewerComment: 'Review pre-closure occurred !!', taskStatus: 2, docStatus: 5, createdOn: documents[6].createdOn, createdBy: 'PRIYA NAIR' },
+  { code: 1, documentNo: documents[0].documentNo, questionId: 1, kind: 0, proposal: documents[0].title, initiator: 'RAKESH MEHTA', initiatedOn: d(3), initiatorComment: 'Please validate the steam generation numbers used for the gain computation.', reviewer: 'SANTOSH DASH', reviewedOn: null, reviewerComment: '', taskStatus: 0, docStatus: 2, createdOn: documents[0].createdOn, createdBy: 'SANTOSH DASH' },
+  { code: 2, documentNo: documents[3].documentNo, questionId: 1, kind: 0, proposal: documents[3].title, initiator: 'ANITA RAO', initiatedOn: d(6), initiatorComment: 'Is the 4.5% price increase in line with the market index?', reviewer: 'SANTOSH DASH', reviewedOn: d(5), reviewerComment: 'Yes, aligned with the polymer price index for the quarter.', taskStatus: 1, docStatus: 2, createdOn: documents[3].createdOn, createdBy: 'ANITA RAO' },
+  { code: 3, documentNo: documents[6].documentNo, questionId: 2, kind: 0, proposal: documents[6].title, initiator: 'VIKRAM SINGH', initiatedOn: d(35), initiatorComment: 'Quality track record of alternate supplier?', reviewer: 'SANTOSH DASH', reviewedOn: d(33), reviewerComment: 'Review pre-closure occurred !!', taskStatus: 2, docStatus: 5, createdOn: documents[6].createdOn, createdBy: 'PRIYA NAIR' },
+  { code: 4, documentNo: documents[1].documentNo, questionId: 3, kind: 1, proposal: documents[1].title, initiator: 'RAKESH MEHTA', initiatedOn: d(1), initiatorComment: 'Please confirm the motor rating as subject matter expert.', reviewer: 'SANTOSH DASH', reviewedOn: null, reviewerComment: '', taskStatus: 0, docStatus: 2, createdOn: documents[1].createdOn, createdBy: 'ANITA RAO' },
+  { code: 5, documentNo: documents[1].documentNo, questionId: 4, kind: 0, raised: true, proposal: documents[1].title, initiator: 'SANTOSH DASH', initiatedOn: d(2), initiatorComment: 'Is the delivery period acceptable?', reviewer: 'PRIYA NAIR', reviewedOn: d(1), reviewerComment: 'Yes, twelve weeks is normal for this item.', taskStatus: 1, docStatus: 2, createdOn: documents[1].createdOn, createdBy: 'ANITA RAO' },
 ];
 
 export const customApproverCandidates = users.filter((u) => u.id !== 1001).map((u, i) => ({ ...u, designation: ['Plant Head', 'CFO', 'Unit Head', 'GM Commercial', 'Director', 'Head IT', 'CEO'][i] }));
@@ -125,7 +139,7 @@ export const customApproverCandidates = users.filter((u) => u.id !== 1001).map((
 // Administration: user master (mentuser.aspx) and release strategy (routing.aspx)
 // ---------------------------------------------------------------------------
 export const businesses = [{ code: 1, desc: 'Cement' }, { code: 2, desc: 'Refractory' }, { code: 3, desc: 'Sugar' }];
-export const userTypes = [{ code: 1, desc: 'Initiator' }, { code: 2, desc: 'Approver' }, { code: 3, desc: 'Initiator & Approver' }, { code: 4, desc: 'Administrator' }];
+export const userTypes = [{ code: 7, desc: 'Regular User' }, { code: 2, desc: 'Approver' }, { code: 4, desc: 'Admin' }];
 export const designations = [
   { code: 1, desc: 'Executive' }, { code: 2, desc: 'Manager' }, { code: 3, desc: 'Senior Manager' }, { code: 4, desc: 'General Manager' },
   { code: 5, desc: 'Unit Head' }, { code: 6, desc: 'Chief Financial Officer' }, { code: 7, desc: 'Director' },
@@ -150,7 +164,7 @@ const desc = (arr, c) => arr.find((x) => x.code === Number(c))?.desc || '';
 const mkUser = (u, i) => ({
   userId: u.id, userCode: u.code, userName: u.email.split('@')[0], name: u.name.toUpperCase(), email: u.email,
   businessId: 1, ouId: operatingUnits[i % operatingUnits.length].code, prgId: departments[i % departments.length].code,
-  userType: i === 0 ? 4 : [1, 2, 3][i % 3], active: i === 7 ? 0 : 1, smeInitiator: i % 2 === 0 ? 1 : 0, smeFlag: i % 3 === 0 ? 1 : 0,
+  userType: i === 0 ? 4 : [7, 2, 7][i % 3], superUser: 2, active: i === 7 ? 0 : 1, smeInitiator: i % 2 === 0 ? 1 : 0, smeFlag: i % 3 === 0 ? 1 : 0,
   unitUniversalApprover: i === 2 ? 1 : 0, universalApprover: i === 4 ? 1 : 0, designation: (i % 7) + 1,
   createdOn: d(400 - i * 20), createdBy: 'SYSTEM', changedOn: d(30 - i), changedBy: 'SANTOSH DASH',
 });

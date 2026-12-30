@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.IdentityModel.Tokens;
 using NFA.Api.Interfaces;
 using NFA.Api.Logging;
@@ -37,6 +38,21 @@ public static class AuthenticationSetup
                 };
                 o.Events = new JwtBearerEvents
                 {
+                    // The token carries the user type, business, unit and department, so an account that was deactivated or changed must not live on until the token expires.
+                    OnTokenValidated = async ctx =>
+                    {
+                        var p = ctx.Principal;
+                        if (!long.TryParse(p?.FindFirst(NfaClaims.UserId)?.Value, out var id)) { ctx.Fail("Invalid token."); return; }
+                        var sp = ctx.HttpContext.RequestServices;
+                        var state = await sp.GetRequiredService<IMemoryCache>().GetOrCreateAsync($"account-state:{id}", async e =>
+                        {
+                            e.AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(60);
+                            return await sp.GetRequiredService<IUserDirectory>().FindByIdAsync(id, CancellationToken.None) is { } u ? $"{u.UserType}|{u.BusinessId}|{u.OuId}|{u.PrgId}" : null;
+                        });
+                        string? C(string claim) => p!.FindFirst(claim)?.Value;
+                        if (state is null || state != $"{C(NfaClaims.UserType)}|{C(NfaClaims.BusinessId)}|{C(NfaClaims.OuId)}|{C(NfaClaims.PrgId)}")
+                            ctx.Fail("The account was changed or is no longer active.");
+                    },
                     OnChallenge = async ctx =>
                     {
                         ctx.HandleResponse();

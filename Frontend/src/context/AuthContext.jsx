@@ -3,7 +3,8 @@ import { authService } from '../services/authService';
 import { tokenStore } from '../services/api/tokenStore';
 import { pushService } from '../services/pushService';
 import { appConfig } from '../config/appConfig';
-import { msalInstance, loginRequest, ssoEnabled } from '../config/authConfig';
+import { getMsal, isSsoReturn, loginRequest, ssoSettings } from '../config/authConfig';
+import { nativeApp } from '../utils/nativeApp';
 import { ADMIN_USER_TYPE } from '../utils/constants';
 
 const AuthContext = createContext(null);
@@ -14,6 +15,7 @@ export function AuthProvider({ children }) {
   const [method, setMethod] = useState(null); // 'LDAP' | 'SSO'
   const [initialising, setInitialising] = useState(true);
   const [ssoError, setSsoError] = useState('');
+  const [ssoEnabled, setSsoEnabled] = useState(null); // null = not known yet
 
   const establish = useCallback((result, how) => {
     tokenStore.set(result.accessToken);
@@ -25,10 +27,16 @@ export function AuthProvider({ children }) {
   // Restore session on page refresh + complete Azure redirect sign-in.
   useEffect(() => {
     (async () => {
+      const ssoReturn = !nativeApp.available && isSsoReturn();   // read first: MSAL removes the answer from the address
       try {
-        if (ssoEnabled) {
-          await msalInstance.initialize();
-          const redirect = await msalInstance.handleRedirectPromise();
+        if (nativeApp.available) {
+          // Android closed the app while the browser was open: the sign-in is completed here.
+          const signIn = nativeApp.takeSsoResult();
+          if (signIn?.error) setSsoError(signIn.error);
+          if (signIn?.idToken) { establish(await authService.ssoExchange(signIn.idToken), 'SSO'); return; }
+        } else if (ssoReturn) {
+          const msalInstance = await getMsal();
+          const redirect = await msalInstance?.handleRedirectPromise();
           if (redirect?.account) {
             msalInstance.setActiveAccount(redirect.account);
             const res = await authService.ssoExchange(redirect.idToken, redirect.account);
@@ -44,11 +52,18 @@ export function AuthProvider({ children }) {
       } catch (e) {
         sessionStorage.removeItem(PROFILE_KEY);
         if (e?.errorCode) setSsoError('Single sign-on failed. Please try again or use domain login.');
+        else if (ssoReturn || nativeApp.available) setSsoError(e?.message || 'Single sign-on failed.');   // for example: no active NFA user with this e-mail
       } finally {
         setInitialising(false);
       }
     })();
   }, [establish]);
+
+  // Without a session the login page is shown: find out whether SSO can be offered.
+  useEffect(() => {
+    if (initialising || user) return;
+    ssoSettings().then((s) => setSsoEnabled(!!s.enabled));
+  }, [initialising, user]);
 
   const loginLdap = useCallback(async (username, password) => {
     const res = await authService.ldapLogin(username.trim(), password);
@@ -58,7 +73,24 @@ export function AuthProvider({ children }) {
 
   const loginSso = useCallback(async () => {
     setSsoError('');
-    if (ssoEnabled) { await msalInstance.loginRedirect(loginRequest); return null; } // navigates away to Microsoft
+    const settings = await ssoSettings();
+    if (settings.enabled && nativeApp.available) {
+      const { idToken } = await nativeApp.signIn(settings);   // Microsoft page in the browser of the phone
+      const signedIn = await authService.ssoExchange(idToken);
+      establish(signedIn, 'SSO');
+      return signedIn.user;
+    }
+    if (settings.enabled && !appConfig.mobileApp) {
+      const msalInstance = await getMsal();
+      try { await msalInstance.loginRedirect(loginRequest); } // navigates away to Microsoft
+      catch (e) {
+        if (e?.errorCode !== 'interaction_in_progress') throw e;
+        // An earlier sign-in ended on the Microsoft page (error, Back button). Its mark in this tab would block every new one.
+        sessionStorage.removeItem('msal.interaction.status');
+        await msalInstance.loginRedirect(loginRequest);
+      }
+      return null;
+    }
     if (!appConfig.useMockApi) throw new Error('Single sign-on is not configured for this environment. Please use domain login.');
     // Demo mode (mock data, no Azure app registration configured)
     const res = await authService.ssoExchange('demo', { name: 'Santosh Dash', username: 'santosh.dash@example.com' });
@@ -73,8 +105,11 @@ export function AuthProvider({ children }) {
     sessionStorage.removeItem(PROFILE_KEY);
     if (reason) sessionStorage.setItem('nfa.logoutReason', reason);
     setUser(null);
-    if (method === 'SSO' && ssoEnabled) await msalInstance.logoutRedirect({ account: msalInstance.getActiveAccount() });
     setMethod(null);
+    if (method === 'SSO' && !appConfig.mobileApp) {
+      const msalInstance = await getMsal().catch(() => null);
+      await msalInstance?.logoutRedirect({ account: msalInstance.getActiveAccount() });
+    }
   }, [method]);
 
   useEffect(() => {
@@ -84,10 +119,10 @@ export function AuthProvider({ children }) {
   }, [logout]);
 
   const value = useMemo(() => ({
-    user, method, initialising, ssoError, isAuthenticated: !!user,
+    user, method, initialising, ssoError, ssoEnabled, isAuthenticated: !!user,
     isAdmin: Number(user?.userType) === ADMIN_USER_TYPE,
     loginLdap, loginSso, logout,
-  }), [user, method, initialising, ssoError, loginLdap, loginSso, logout]);
+  }), [user, method, initialising, ssoError, ssoEnabled, loginLdap, loginSso, logout]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

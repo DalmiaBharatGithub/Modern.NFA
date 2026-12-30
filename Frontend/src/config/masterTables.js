@@ -1,6 +1,6 @@
 // Master-table maintenance config — mirrors the backend MasterTableDef whitelist.
 // Each entry drives one "<Table> Maintenance" screen (grid + Add/Edit form + Active/Inactive).
-// Column types: text | memo | int | select. 1 = Active, 2 = Inactive.
+// Column types: text | memo | int | select. 1 = Active, 2 = Inactive (departments: 0).
 // A 'select' column renders a dropdown. Give it either `options` (static [{value,label}]) or
 // `source` (the key of another master table; its active rows become the options, value = that
 // table's PK, label = its first display column). Deactivated source rows are never offered.
@@ -10,6 +10,9 @@ const col = (name, label, type = 'text', opts = {}) => ({
   editable: opts.editable !== false, inList: opts.inList !== false,
   options: opts.options || null, source: opts.source || null,
   // For a source select: which source column supplies the stored value / the label, and whether it is text.
+  first: opts.first || [],   // fixed entries before those of the source table
+  fillFrom: opts.fillFrom || null,   // shown disabled, with the text of the entry selected in that column
+  initial: opts.initial ?? '',       // value of a new record
   valueCol: opts.valueCol || null, labelCol: opts.labelCol || null, textValue: !!opts.textValue,
 });
 // Non-identity tables let the user type the primary-key code on Add (read-only on Edit).
@@ -39,8 +42,21 @@ export const MASTER_TABLES = {
   forms: def('forms', { table: 'NFA_FORMS', pk: 'NFA_FORM_CODE', pkIdentity: true, title: 'Sub Menu & Forms', icon: 'fa-solid fa-window-maximize', activeCol: 'NFA_FORM_ACTIVE',
     columns: [col('NFA_FORM_NAME', 'Form Name', 'text', { required: true, maxLen: 50 }), col('NFA_MENU_NAME', 'Menu Name', 'text', { maxLen: 50 }), col('NFA_FORM_DESCRIPTION', 'Description', 'memo')] }),
 
-  functions: def('functions', { table: 'NFA_FUNCTIONS', pk: 'NF_CODE', pkIdentity: false, title: 'Functions', icon: 'fa-solid fa-diagram-project', activeCol: 'NF_ACTIVE',
-    columns: [col('NF_DESC', 'Function', 'text', { required: true, maxLen: 50 }), col('NF_FUNCTION_HRNM', 'HR Name / Mapping', 'memo')] }),
+  // Groups of departments (formerly PR Group). CFG_CODE is stored in users, release strategies and NFAs.
+  'function-group': def('function-group', { table: 'COMMON_FUNCTION_GROUP', pk: 'CFG_CODE', pkIdentity: true, title: 'Function Group', icon: 'fa-solid fa-layer-group',
+    columns: [col('CFG_DESC', 'Function Group', 'text', { required: true, maxLen: 50 })] }),
+
+  functions: def('functions', { table: 'NFA_FUNCTIONS', pk: 'NF_CODE', pkIdentity: true, title: 'Department', icon: 'fa-solid fa-diagram-project', activeCol: 'NF_ACTIVE',
+    // NF_DESC is the description of the selected group; the server sets it as well.
+    columns: [col('NF_GROUP', 'Function Group', 'select', { required: true, source: 'function-group' }),
+      col('NF_DESC', 'Description', 'text', { maxLen: 50, inList: false, fillFrom: 'NF_GROUP' }),
+      col('NF_FUNCTION_HRNM', 'Department (name in HR4U)', 'text', { required: true, maxLen: 250 }),
+      col('NF_ACTIVE', 'Active', 'select', { required: true, inList: false, initial: 1, options: [{ value: 1, label: 'Yes' }, { value: 0, label: 'No' }] })] }),
+
+  // Who gets the HR4U discrepancy report by mail: one operating unit, or all (universal recipient).
+  'hr4u-recipients': def('hr4u-recipients', { table: 'NFA_HR4U_RECIPIENTS', pk: 'NHR_ID', pkIdentity: true, title: 'HR4U Report Recipients', icon: 'fa-solid fa-envelope-circle-check', activeCol: 'NHR_ACTIVE',
+    columns: [col('NHR_NAME', 'Name', 'text', { required: true, maxLen: 100 }), col('NHR_MAIL', 'E-mail', 'text', { required: true, maxLen: 150 }),
+      col('NHR_OU', 'Report for', 'select', { required: true, source: 'operating-units', first: [{ value: 0, label: 'All operating units (universal recipient)' }] })] }),
 
   lines: def('lines', { table: 'NFA_LINE_MASTER', pk: 'NLM_CODE', pkIdentity: true, title: 'Lines', icon: 'fa-solid fa-industry', activeCol: 'NLM_ACTIVE',
     columns: [col('NLM_DESC', 'Line', 'text', { required: true, maxLen: 50 }), col('NLM_OU', 'Operating Units', 'select', { source: 'operating-units' })] }),
@@ -62,10 +78,6 @@ export const MASTER_TABLES = {
       col('NOU_BUSINESS', 'Business Code', 'select', { source: 'business' }),
       col('NOU_PLANT_NONPLANT', 'Plant / Non-Plant', 'select', { options: [{ value: 1, label: 'Plant' }, { value: 2, label: 'Non-Plant' }] })] }),
 
-  'pr-group': def('pr-group', { table: 'NFA_PR_GROUP', pk: 'NG_PK_ID', pkIdentity: true, title: 'PR Group', icon: 'fa-solid fa-layer-group', activeCol: 'NPG_ACTIVE',
-    columns: [col('NPG_CODE', 'PR Group Code', 'int', { required: true }), col('NPG_DESC', 'Code (3)', 'text', { maxLen: 3 }), col('NPG_DESC2', 'Description', 'text', { maxLen: 250 }),
-      col('NPG_GROUP_NAME', 'Function Code', 'select', { source: 'functions' })] }),
-
   region: def('region', { table: 'NFA_REGION', pk: 'NR_CODE', pkIdentity: false, title: 'Region', icon: 'fa-solid fa-map-location-dot', activeCol: 'NR_ACTIVE',
     columns: [col('NR_DESC', 'Region', 'text', { required: true, maxLen: 50 })] }),
 
@@ -76,6 +88,6 @@ export const MASTER_TABLES = {
 
 // Order shown in the menu.
 export const MASTER_TABLE_LIST = [
-  'business', 'operating-units', 'pr-group', 'functions', 'lines', 'region', 'designation',
-  'user-type', 'doctyp', 'forms', 'menu-group', 'mail-templates', 'mail-recipient-info',
+  'business', 'operating-units', 'function-group', 'functions', 'lines', 'region', 'designation',
+  'user-type', 'doctyp', 'forms', 'menu-group', 'mail-templates', 'mail-recipient-info', 'hr4u-recipients',
 ].map((k) => MASTER_TABLES[k]);

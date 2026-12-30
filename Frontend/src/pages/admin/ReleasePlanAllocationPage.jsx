@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import PageHeader from '../../components/common/PageHeader';
 import DataTable from '../../components/common/DataTable';
 import FormField, { SelectInput } from '../../components/common/FormField';
 import LoadingButton from '../../components/common/LoadingButton';
 import Modal from '../../components/common/Modal';
+import TabNav from '../../components/common/TabNav';
+import EmptyState from '../../components/common/EmptyState';
 import { LoadingBlock } from '../../components/common/Loader';
 import { useToast } from '../../context/ToastContext';
 import { useConfirm } from '../../context/ConfirmContext';
@@ -18,7 +20,8 @@ const EMPTY_FILTER = { businessId: '', ouId: '', prgId: '', docType: '', budget:
 /**
  * Release Strategy Allocation (NFA_USER_RELEASE_PLANS). Part 1 of the mandatory release-strategy validation:
  * a standard NFA uses the strategy allocated to its creator here, not the raw NFA_ROUTING combination.
- * Search strategies -> (optionally view their approvers) -> allocate to a user searched by name / e-mail.
+ * Search strategies -> Search Result (one line per NR_CODE) -> click a line -> Members (users who have it, remove) and
+ * Available Users (users of the operating unit who do not have it, allocate).
  */
 export default function ReleasePlanAllocationPage() {
   useDocumentTitle('Release Strategy Allocation');
@@ -29,10 +32,14 @@ export default function ReleasePlanAllocationPage() {
   const [filter, setFilter] = useState(EMPTY_FILTER);
   const [strategies, setStrategies] = useState(null);   // null = not searched yet
   const [searching, setSearching] = useState(false);
-  const [allocations, setAllocations] = useState(null);
+  const [tab, setTab] = useState('result');
+  const [strategy, setStrategy] = useState(null);       // the line clicked in Search Result
+  const [members, setMembers] = useState(null);         // null = loading
+  const [candidates, setCandidates] = useState(null);
+  const [busyUser, setBusyUser] = useState(0);
+  const request = useRef(0);                            // only the answer of the last click is shown
 
   const [approverModal, setApproverModal] = useState({ open: false, code: 0, rows: null });
-  const [alloc, setAlloc] = useState({ open: false, strategy: null, search: '', users: null, selected: null, saving: false, searching: false });
 
   // ---- reference data -------------------------------------------------------
   useEffect(() => {
@@ -47,22 +54,29 @@ export default function ReleasePlanAllocationPage() {
       .then((ous) => setLk((s) => ({ ...s, ous }))).catch(() => {});
   }, [filter.businessId]);
 
-  const loadAllocations = useCallback(async () => {
-    setAllocations(null);
-    try { setAllocations(await releasePlanService.allocations(0)); }
-    catch (e) { toast.error(e?.message || 'Could not load allocations.'); setAllocations([]); }
+  const loadUsers = useCallback(async (code) => {
+    const mine = ++request.current;
+    const [m, c] = await Promise.allSettled([releasePlanService.members(code), releasePlanService.candidates(code)]);
+    if (mine !== request.current) return;
+    if (m.status === 'rejected' || c.status === 'rejected') toast.error((m.reason || c.reason)?.message || 'Could not load the users of this release strategy.');
+    setMembers(m.status === 'fulfilled' ? m.value : []);
+    setCandidates(c.status === 'fulfilled' ? c.value : []);
   }, [toast]);
 
-  useEffect(() => { loadAllocations(); }, [loadAllocations]);
+  const openStrategy = (row) => {
+    setTab('members');
+    if (strategy?.code === row.code) return;
+    setStrategy(row); setMembers(null); setCandidates(null);
+    loadUsers(row.code);
+  };
+  const reset = () => { request.current += 1; setStrategy(null); setMembers(null); setCandidates(null); setTab('result'); };
 
   const setF = (k) => (v) => setFilter((x) => ({ ...x, [k]: v, ...(k === 'businessId' ? { ouId: '' } : {}) }));
-
-  const label = (opts, v) => opts.find((o) => String(o.value) === String(v))?.label || '';
 
   // ---- search strategies ----------------------------------------------------
   const search = async () => {
     if (!filter.businessId || !filter.ouId) { toast.error('Please select the business and operating unit.'); return; }
-    setSearching(true); setStrategies(null);
+    setSearching(true); setStrategies(null); reset();
     try {
       const rows = await releasePlanService.strategies({
         businessId: Number(filter.businessId), ouId: Number(filter.ouId),
@@ -83,112 +97,104 @@ export default function ReleasePlanAllocationPage() {
     catch (e) { toast.error(e?.message || 'Could not load approvers.'); setApproverModal({ open: true, code, rows: [] }); }
   };
 
-  // ---- allocate -------------------------------------------------------------
-  const openAllocate = (strategy) => setAlloc({ open: true, strategy, search: '', users: null, selected: null, saving: false, searching: false });
-
-  const searchUsers = async () => {
-    setAlloc((a) => ({ ...a, searching: true, users: null, selected: null }));
+  // ---- members --------------------------------------------------------------
+  const allocate = async (u) => {
+    if (u.presentCode && !(await confirm({ title: 'Replace release strategy', tone: 'primary', confirmText: 'Replace',
+      message: `${u.name} has release strategy ${u.presentCode} for ${strategy.docTypeName} / ${strategy.budgetName}. Replace it by ${strategy.code}?` }))) return;
+    setBusyUser(u.userId);
     try {
-      const users = await releasePlanService.users(alloc.search);
-      setAlloc((a) => ({ ...a, users, searching: false }));
-    } catch (e) { toast.error(e?.message || 'User search failed.'); setAlloc((a) => ({ ...a, users: [], searching: false })); }
+      const msg = await releasePlanService.allocate(strategy.code, u.userId);
+      if (typeof msg === 'string' && msg.includes('not used')) toast.warning(msg); else toast.success(typeof msg === 'string' ? msg : 'Allocated.');
+      await loadUsers(strategy.code);
+    } catch (e) { toast.error(e?.message || 'Allocation failed.'); } finally { setBusyUser(0); }
   };
 
-  const doAllocate = async () => {
-    if (!alloc.selected) { toast.error('Please select a user.'); return; }
-    setAlloc((a) => ({ ...a, saving: true }));
-    try {
-      const msg = await releasePlanService.allocate(alloc.strategy.code, alloc.selected.userId);
-      toast.success(typeof msg === 'string' ? msg : 'Allocated.');
-      setAlloc({ open: false, strategy: null, search: '', users: null, selected: null, saving: false, searching: false });
-      loadAllocations();
-    } catch (e) { toast.error(e?.message || 'Allocation failed.'); setAlloc((a) => ({ ...a, saving: false })); }
-  };
-
-  const removeAllocation = async (row) => {
-    const yes = await confirm({ title: 'Remove allocation', message: `Remove ${row.docTypeName} / ${row.budgetName} (strategy ${row.code}) from ${row.userName}?`, confirmText: 'Remove', danger: true });
+  const removeMember = async (u) => {
+    const yes = await confirm({ title: 'Remove member', confirmText: 'Remove', danger: true,
+      message: `Remove release strategy ${strategy.code} from ${u.name}?${u.fromUserMaster ? ' The Release Strategy ID in User Maintenance is cleared too.' : ''} NFAs submitted already are not changed.` });
     if (!yes) return;
-    try { await releasePlanService.deallocate(row.id); toast.success('Allocation removed.'); loadAllocations(); }
-    catch (e) { toast.error(e?.message || 'Could not remove allocation.'); }
+    setBusyUser(u.userId);
+    try { await releasePlanService.removeMember(strategy.code, u.userId); toast.success(`${u.name} was removed from release strategy ${strategy.code}.`); await loadUsers(strategy.code); }
+    catch (e) { toast.error(e?.message || 'Could not remove the member.'); } finally { setBusyUser(0); }
   };
 
   const strategyCols = [
-    { key: 'code', header: 'Strategy', render: (r) => <span className="fw-semibold">{r.code}</span> },
+    { key: 'code', header: 'Strategy', render: (r) => <button type="button" className="btn btn-link btn-sm p-0 fw-semibold" title="Show the members">{r.code}</button> },
     { key: 'business', header: 'Business', hideOnMobile: true },
     { key: 'ou', header: 'Operating Unit' },
-    { key: 'prg', header: 'PR Group', hideOnMobile: true },
+    { key: 'prg', header: 'Department', hideOnMobile: true },
     { key: 'docTypeName', header: 'Document Type' },
     { key: 'budgetName', header: 'Budget', hideOnMobile: true },
     { key: 'levels', header: 'Levels', hideOnMobile: true },
     {
       key: 'actions', header: '', sortable: false, render: (r) => (
-        <div className="d-flex gap-2 justify-content-end">
-          <button type="button" className="btn btn-sm btn-outline-secondary" onClick={() => viewApprovers(r.code)}>
-            <i className="fa-solid fa-users me-1" />Approvers
-          </button>
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => openAllocate(r)}>
-            <i className="fa-solid fa-user-plus me-1" />Allocate
+        <div className="text-end">
+          <button type="button" className="btn btn-sm btn-outline-secondary" onClick={(e) => { e.stopPropagation(); viewApprovers(r.code); }}>
+            <i className="fa-solid fa-users me-1" />View approvers
           </button>
         </div>
       ),
     },
   ];
 
-  const allocationCols = [
-    { key: 'userName', header: 'User', render: (r) => <span>{r.userName}{r.userCode ? <span className="text-body-secondary"> ({r.userCode})</span> : null}</span> },
-    { key: 'docTypeName', header: 'Document Type' },
-    { key: 'budgetName', header: 'Budget' },
-    { key: 'code', header: 'Strategy', hideOnMobile: true },
-    { key: 'createdOn', header: 'Allocated On', hideOnMobile: true },
-    {
-      key: 'actions', header: '', sortable: false, render: (r) => (
-        <div className="text-end">
-          <button type="button" className="btn btn-sm btn-outline-danger" onClick={() => removeAllocation(r)}>
-            <i className="fa-solid fa-trash-can me-1" />Remove
-          </button>
-        </div>
-      ),
-    },
+  const person = { key: 'name', header: 'Name / e-Mail', sortValue: (r) => `${r.name} ${r.email} ${r.code}`, render: (r) => <><div className="fw-semibold">{r.name}{r.active === false && <span className="badge text-bg-secondary ms-2">Inactive</span>}</div><div className="small text-break">{r.email || '-'}</div></> };
+  const code = { key: 'code', header: 'Code', className: 'text-nowrap' };
+
+  const memberCols = [
+    code, person,
+    { key: 'ou', header: 'OU / Department', sortValue: (r) => `${r.ou} ${r.prg}`, render: (r) => <><div>{r.ou || '-'}</div><div className="small text-body-secondary">{r.prg}</div></> },
+    { key: 'allocatedOn', header: 'Allocated', sortValue: (r) => `${r.allocatedOn} ${r.allocatedBy}`, render: (r) => (r.fromAllocation ? <><div className="text-nowrap">{r.allocatedOn || '-'}</div><div className="small text-body-secondary">{r.allocatedBy}</div></> : <span className="small">Release Strategy ID in User Maintenance</span>) },
+    { key: 'problem', header: 'Status', sortValue: (r) => r.problem || r.note || '', render: (r) => (r.problem ? <span className="small text-danger">Not used: {r.problem}</span> : <><span className="badge text-bg-success">Used</span>{r.note && <div className="small text-body-secondary">{r.note}</div>}</>) },
+    { key: 'actions', header: '', sortable: false, className: 'text-end', render: (r) => <button type="button" className="btn btn-sm btn-outline-danger" disabled={!!busyUser} onClick={() => removeMember(r)}><i className="fa-solid fa-trash-can me-1" />Remove</button> },
   ];
+
+  const candidateCols = [
+    code, person,
+    { key: 'ou', header: 'OU / Department', sortValue: (r) => `${r.ou} ${r.prg}`, render: (r) => <><div>{r.ou || '-'}</div><div className="small text-body-secondary">{r.prg}</div></> },
+    { key: 'ownUnit', header: 'Unit of the user', sortValue: (r) => (r.ownUnit ? 'Own unit' : 'Unit access'), render: (r) => (r.ownUnit ? 'Own unit' : <><div>Unit access</div><div className="small text-danger">Not used for NFAs, because the own unit is another one</div></>) },
+    { key: 'presentCode', header: 'Present strategy', render: (r) => r.presentCode || '-' },
+    { key: 'actions', header: '', sortable: false, className: 'text-end', render: (r) => <button type="button" className="btn btn-sm btn-primary" disabled={!!busyUser} onClick={() => allocate(r)}><i className="fa-solid fa-user-plus me-1" />Allocate</button> },
+  ];
+
+  const selectedInfo = strategy && (
+    <div className="px-3 py-2 border-bottom small"><strong>Strategy {strategy.code}</strong> · {strategy.docTypeName} · {strategy.budgetName} · {strategy.business} · {strategy.ou} · {strategy.prg}</div>
+  );
+  const users = (rows, columns, empty) => (!strategy
+    ? <EmptyState title="No release strategy selected" message="Click a line in Search Result." icon="fa-solid fa-hand-pointer" />
+    : <>{selectedInfo}<DataTable key={`${tab}-${strategy.code}`} rows={rows || []} loading={rows === null} pageSize={15} rowKey={(r) => r.userId} columns={columns} emptyTitle={empty} /></>);
 
   return (
     <div>
       <PageHeader title="Release Strategy Allocation" icon="fa-solid fa-user-shield"
-        subtitle="Allocate a release strategy to a user. A standard NFA uses the strategy allocated to its creator; without one it shows 'Release strategy not present'." />
+        subtitle="Allocate a release strategy to a user. A standard NFA uses the strategy allocated to its creator, when it is for the unit of the creator. The department may be another one." />
 
       {/* --- Search strategies --- */}
       <div className="nfa-card p-3 mb-3">
         <div className="row g-2 align-items-end">
           <div className="col-12 col-sm-6 col-xl-3"><FormField label="Business" required><SelectInput value={filter.businessId} onChange={setF('businessId')} options={lk.businesses} placeholder="SELECT" /></FormField></div>
           <div className="col-12 col-sm-6 col-xl-3"><FormField label="Operating Unit" required><SelectInput value={filter.ouId} onChange={setF('ouId')} options={lk.ous} placeholder="SELECT" disabled={!filter.businessId} /></FormField></div>
-          <div className="col-12 col-sm-6 col-xl-2"><FormField label="PR Group"><SelectInput value={filter.prgId} onChange={setF('prgId')} options={lk.depts} placeholder="ALL" /></FormField></div>
+          <div className="col-12 col-sm-6 col-xl-2"><FormField label="Department"><SelectInput value={filter.prgId} onChange={setF('prgId')} options={lk.depts} placeholder="ALL" /></FormField></div>
           <div className="col-12 col-sm-6 col-xl-2"><FormField label="Document Type"><SelectInput value={filter.docType} onChange={setF('docType')} options={lk.docTypes} placeholder="ALL" /></FormField></div>
           <div className="col-12 col-sm-6 col-xl-2"><FormField label="Budget"><SelectInput value={filter.budget} onChange={setF('budget')} options={lk.budgets} placeholder="ALL" /></FormField></div>
         </div>
         <div className="mt-3 d-flex gap-2">
           <LoadingButton loading={searching} icon="fa-solid fa-magnifying-glass" onClick={search}>Search strategies</LoadingButton>
-          <button type="button" className="btn btn-outline-secondary" onClick={() => { setFilter(EMPTY_FILTER); setStrategies(null); }}>Clear</button>
+          <button type="button" className="btn btn-outline-secondary" onClick={() => { setFilter(EMPTY_FILTER); setStrategies(null); reset(); }}>Clear</button>
         </div>
       </div>
 
-      {strategies !== null && (
-        <div className="nfa-card p-0 mb-4">
-          <div className="p-3 border-bottom fw-semibold"><i className="fa-solid fa-route me-2" />Matching release strategies</div>
-          {searching ? <LoadingBlock rows={4} /> : strategies.length === 0 ? (
-            <div className="p-4 text-center text-body-secondary">No release strategy found for this combination.</div>
-          ) : <DataTable rows={strategies} pageSize={10} rowKey={(r) => r.code} columns={strategyCols} />}
-        </div>
-      )}
-
-      {/* --- Existing allocations --- */}
+      {/* --- Search result, members, available users --- */}
       <div className="nfa-card p-0">
-        <div className="p-3 border-bottom fw-semibold d-flex justify-content-between align-items-center">
-          <span><i className="fa-solid fa-list-check me-2" />Current allocations</span>
-          <button type="button" className="btn btn-sm btn-outline-secondary" onClick={loadAllocations}><i className="fa-solid fa-rotate me-1" />Refresh</button>
-        </div>
-        {allocations === null ? <LoadingBlock rows={5} /> : allocations.length === 0 ? (
-          <div className="p-4 text-center text-body-secondary">No allocations yet. Standard NFAs will show "Release strategy not present" until a strategy is allocated.</div>
-        ) : <DataTable rows={allocations} pageSize={15} rowKey={(r) => r.id} columns={allocationCols} />}
+        <TabNav active={tab} onChange={setTab} tabs={[
+          { key: 'result', label: 'Search Result', icon: 'fa-solid fa-route', badge: strategies?.length },
+          { key: 'members', label: 'Members', icon: 'fa-solid fa-user-check', badge: members?.length },
+          { key: 'available', label: 'Available Users', icon: 'fa-solid fa-user-plus', badge: candidates?.length },
+        ]} />
+        <div hidden={tab !== 'result'}>{searching ? <LoadingBlock rows={4} /> : strategies === null
+          ? <EmptyState title="No search yet" message="Select the business and operating unit above and click Search strategies." icon="fa-solid fa-magnifying-glass" />
+          : <DataTable rows={strategies} pageSize={10} rowKey={(r) => r.code} columns={strategyCols} onRowClick={openStrategy} rowClass={(r) => `nfa-clickable ${r.code === strategy?.code ? 'nfa-selected' : ''}`} emptyTitle="No release strategy found for this combination." />}</div>
+        {tab === 'members' && users(members, memberCols, 'No user has this release strategy')}
+        {tab === 'available' && users(candidates, candidateCols, 'No other user of this operating unit')}
       </div>
 
       {/* --- View approvers modal --- */}
@@ -205,55 +211,6 @@ export default function ReleasePlanAllocationPage() {
                   <tr key={`${a.level}-${a.approverId}`}>
                     <td>{a.level}</td><td>{a.name}</td><td>{a.code}</td><td className="text-break">{a.email}</td>
                     <td className="text-end">{a.doaAmount ? Number(a.doaAmount).toLocaleString() : '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Modal>
-
-      {/* --- Allocate modal --- */}
-      <Modal show={alloc.open} onClose={() => setAlloc((a) => ({ ...a, open: false }))}
-        title={alloc.strategy ? `Allocate strategy ${alloc.strategy.code}` : 'Allocate'} icon="fa-solid fa-user-plus" size="lg"
-        footer={(
-          <>
-            <button type="button" className="btn btn-outline-secondary" onClick={() => setAlloc((a) => ({ ...a, open: false }))}>Cancel</button>
-            <LoadingButton loading={alloc.saving} icon="fa-solid fa-check" onClick={doAllocate} disabled={!alloc.selected}>Allocate</LoadingButton>
-          </>
-        )}>
-        {alloc.strategy && (
-          <div className="alert alert-light border small mb-3">
-            <div><strong>Strategy {alloc.strategy.code}</strong> · {alloc.strategy.docTypeName} · {alloc.strategy.budgetName}</div>
-            <div className="text-body-secondary">{alloc.strategy.business} · {alloc.strategy.ou} · {alloc.strategy.prg}</div>
-          </div>
-        )}
-        <div className="input-group mb-3">
-          <input type="text" className="form-control" placeholder="Search user by name, e-mail or code" value={alloc.search}
-            onChange={(e) => setAlloc((a) => ({ ...a, search: e.target.value }))}
-            onKeyDown={(e) => { if (e.key === 'Enter') searchUsers(); }} />
-          <LoadingButton loading={alloc.searching} icon="fa-solid fa-magnifying-glass" onClick={searchUsers}>Search</LoadingButton>
-        </div>
-        {alloc.selected && (
-          <div className="alert alert-success py-2 small mb-3">
-            Selected: <strong>{alloc.selected.name}</strong> ({alloc.selected.code}) · {alloc.selected.email}
-          </div>
-        )}
-        {alloc.users === null ? null : alloc.users.length === 0 ? (
-          <p className="text-body-secondary small mb-0">No active users match that search.</p>
-        ) : (
-          <div className="table-responsive" style={{ maxHeight: 320, overflowY: 'auto' }}>
-            <table className="table table-sm table-hover mb-0">
-              <thead><tr><th>Name</th><th>Code</th><th>E-mail</th><th>OU</th><th /></tr></thead>
-              <tbody>
-                {alloc.users.map((u) => (
-                  <tr key={u.userId} className={alloc.selected?.userId === u.userId ? 'table-primary' : ''}>
-                    <td>{u.name}</td><td>{u.code}</td><td className="text-break">{u.email}</td><td>{u.ou}</td>
-                    <td className="text-end">
-                      <button type="button" className="btn btn-sm btn-outline-primary" onClick={() => setAlloc((a) => ({ ...a, selected: u }))}>
-                        {alloc.selected?.userId === u.userId ? 'Selected' : 'Select'}
-                      </button>
-                    </td>
                   </tr>
                 ))}
               </tbody>

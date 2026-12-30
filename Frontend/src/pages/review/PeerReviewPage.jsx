@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
 import Modal from '../../components/common/Modal';
-import RichTextEditor from '../../components/common/RichTextEditor';
-import SafeHtml from '../../components/common/SafeHtml';
+import PlainTextArea from '../../components/common/PlainTextArea';
+import PlainText from '../../components/common/PlainText';
 import LoadingButton from '../../components/common/LoadingButton';
 import EmptyState from '../../components/common/EmptyState';
 import StatusBadge from '../../components/common/StatusBadge';
@@ -14,7 +14,7 @@ import FilesModal from '../../components/nfa/FilesModal';
 import { useToast } from '../../context/ToastContext';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { peerReviewService } from '../../services/peerReviewService';
-import { validateProposalSearch } from '../../utils/validators';
+import { reviewTextError, validateProposalSearch } from '../../utils/validators';
 import { formatDateTime } from '../../utils/formatters';
 
 const FILTERS = [
@@ -30,12 +30,18 @@ export default function PeerReviewPage({ kind }) {
   const isSme = kind === 1;
   useDocumentTitle(isSme ? 'SME Review' : 'Peer Review');
   const toast = useToast();
-  // A ?doc deep-link from the dashboard pending-tasks list lands on the Unanswered bucket for that review.
-  const [searchParams] = useSearchParams();
+  // ?doc=…&q=… (notification or dashboard task) shows exactly that review; raised=1 = a review I asked for, with the answer.
+  const [searchParams, setSearchParams] = useSearchParams();
   const deepDoc = searchParams.get('doc');
-  const [status, setStatus] = useState(deepDoc ? 0 : 9);
+  const deepQuestion = searchParams.get('q');
+  const [raised, setRaised] = useState(searchParams.get('raised') === '1');
+  // ?status=unanswered&focus=… (notification bell): the Unanswered list with the new review marked and on top.
+  const unanswered = searchParams.get('status') === 'unanswered';
+  const focus = searchParams.get('focus') || '';
+  const isFocus = (r) => focus !== '' && (focus === `${r.documentNo}|${r.questionId}` || focus === `${r.documentNo}|`);
+  const [status, setStatus] = useState(unanswered ? 0 : 9);
   const [filters, setFilters] = useState(emptyApprovalFilters);
-  const deepOpened = useRef(false);
+  const deepOpened = useRef('');
   const [showFilter, setShowFilter] = useState(false);
   const [state, setState] = useState({ loading: true, rows: [] });
   const [reply, setReply] = useState(null);
@@ -47,20 +53,25 @@ export default function PeerReviewPage({ kind }) {
     if (err) { toast.warning(err); return; }
     setState((x) => ({ ...x, loading: true }));
     try {
-      const rows = await peerReviewService.mine(s, { ...f, kind: isSme ? 1 : 0 });
+      const rows = await peerReviewService.mine(deepDoc ? 9 : s, deepDoc ? { documentNo: deepDoc, questionId: deepQuestion || undefined, kind: isSme ? 1 : 0, raised } : { ...f, kind: isSme ? 1 : 0, raised });
       setState({ loading: false, rows });
-      if (s === 9 && rows.length === 0) toast.info(isSme ? 'No SME review in your bucket' : 'No peer review in your bucket');
     } catch (e) { toast.error(e); setState({ loading: false, rows: [] }); }
-  }, [status, filters, toast]);
+  }, [status, filters, toast, isSme, raised, deepDoc, deepQuestion]);
 
   useEffect(() => { load(status); // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status]);
+  }, [status, raised, deepDoc, deepQuestion]);
+  // Another notification while this page is open: follow its direction (to me / requested by me).
+  useEffect(() => { if (deepDoc) setRaised(searchParams.get('raised') === '1'); }, [deepDoc, deepQuestion, searchParams]);
+  // A click in the bell while this page is open.
+  useEffect(() => { if (unanswered) { setStatus(0); setRaised(false); } }, [unanswered, focus]);
+  const showAll = () => setSearchParams({}, { replace: true });
 
-  // Once the Unanswered rows are loaded, open the reply for the deep-linked document (one time).
+  // Once the linked review is loaded, open the reply window (one time).
   useEffect(() => {
-    if (!deepDoc || deepOpened.current || state.loading) return;
-    const row = state.rows.find((r) => String(r.documentNo) === String(deepDoc));
-    if (row) { deepOpened.current = true; openReply(row); }
+    const key = `${deepDoc}|${deepQuestion}`;
+    if (!deepDoc || raised || deepOpened.current === key || state.loading) return;
+    const row = state.rows.find((r) => String(r.documentNo) === String(deepDoc) && r.taskStatus === 0);
+    if (row) { deepOpened.current = key; openReply(row); }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deepDoc, state.loading, state.rows]);
 
@@ -68,37 +79,16 @@ export default function PeerReviewPage({ kind }) {
     try {
       const chk = await peerReviewService.canReply(r.documentNo, r.questionId);
       if (!chk.allowed) { toast.warning(chk.reason || 'This review is not open for comments.'); return; }
-      setReply({ row: r, text: '', saving: false, savedText: '', savedAt: 0, error: null });
+      setReply({ row: r, text: '', saving: false });
     } catch (e) { toast.error(e); }
   };
   const sendReply = async () => {
-    if (!reply.text.replace(/<[^>]*>/g, '').trim()) { toast.warning('Please put your comments here and try again.'); return; }
-    // Already auto-saved with the same text — just close, no duplicate submit.
-    if (reply.text === reply.savedText) { toast.success('Your comments have been submitted.'); setReply(null); load(); return; }
+    const err = reviewTextError(reply.text, 'review text');
+    if (err) { toast.warning(err); return; }
     setReply((x) => ({ ...x, saving: true }));
-    try { await peerReviewService.reply(reply.row.documentNo, reply.row.questionId, reply.text); toast.success('Your comments have been submitted.'); setReply(null); load(); }
+    try { await peerReviewService.reply(reply.row.documentNo, reply.row.questionId, reply.text.trim()); toast.success('Your comments have been submitted.'); setReply(null); load(); }
     catch (e) { toast.error(e); setReply((x) => ({ ...x, saving: false })); }
   };
-
-  // Requirement 1: auto-submit the peer remark shortly after the user stops typing (debounced key handling),
-  // so no separate Submit click is needed. Guards prevent duplicate/overlapping submissions.
-  useEffect(() => {
-    if (!reply || reply.saving) return;
-    const plain = (reply.text || '').replace(/<[^>]*>/g, '').trim();
-    if (!plain || reply.text === reply.savedText) return;
-    const row = reply.row, text = reply.text;
-    const t = setTimeout(async () => {
-      setReply((x) => (x && x.row === row ? { ...x, saving: true, error: null } : x));
-      try {
-        await peerReviewService.reply(row.documentNo, row.questionId, text);
-        setReply((x) => (x && x.row === row ? { ...x, saving: false, savedText: text, savedAt: Date.now() } : x));
-      } catch (e) {
-        setReply((x) => (x && x.row === row ? { ...x, saving: false, error: typeof e === 'string' ? e : 'Auto-save failed.' } : x));
-      }
-    }, 800);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [reply?.text]);
 
   return (
     <div className="container-fluid nfa-page">
@@ -107,22 +97,33 @@ export default function PeerReviewPage({ kind }) {
 
       <div className="nfa-segment mb-3" role="tablist">
         {FILTERS.map((f) => (
-          <button key={f.key} type="button" role="tab" aria-selected={status === f.key} className={`nfa-segment-btn ${status === f.key ? 'active' : ''}`} onClick={() => setStatus(f.key)}>
+          <button key={f.key} type="button" role="tab" aria-selected={!deepDoc && status === f.key} className={`nfa-segment-btn ${!deepDoc && status === f.key ? 'active' : ''}`} onClick={() => { setStatus(f.key); if (deepDoc || unanswered) showAll(); }}>
             <i className={f.icon} /><span>{f.label}</span>
           </button>
         ))}
       </div>
-      <ApprovalFilterPanel show={showFilter} value={filters} onChange={setFilters} onClose={() => setShowFilter(false)} onApply={() => { load(status, filters); setShowFilter(false); }} />
+      <div className="btn-group btn-group-sm mb-3" role="group" aria-label="Direction">
+        {[[false, 'Addressed to me'], [true, 'Requested by me']].map(([v, label]) => (
+          <button key={label} type="button" className={`btn ${raised === v ? 'btn-primary' : 'btn-outline-primary'}`} aria-pressed={raised === v} onClick={() => { setRaised(v); if (deepDoc || unanswered) showAll(); }}>{label}</button>
+        ))}
+      </div>
+      {deepDoc && (
+        <div className="alert alert-info d-flex flex-wrap align-items-center gap-2 py-2">
+          <span><i className="fa-solid fa-circle-info me-1" />Showing <strong>{deepDoc}{deepQuestion ? `/${deepQuestion}` : ''}</strong></span>
+          <button type="button" className="btn btn-sm btn-outline-primary ms-auto" onClick={showAll}>Show all reviews</button>
+        </div>
+      )}
+      <ApprovalFilterPanel show={showFilter} value={filters} onChange={setFilters} onClose={() => setShowFilter(false)} onApply={() => { if (deepDoc) showAll(); else load(status, filters); setShowFilter(false); }} />
 
       {state.loading ? <LoadingBlock rows={4} /> : state.rows.length === 0 ? (
-        <div className="card nfa-card"><EmptyState icon="fa-solid fa-handshake-angle" title="No peer reviews" message="No peer review in your bucket for this filter." /></div>
+        <div className="card nfa-card"><EmptyState icon="fa-solid fa-handshake-angle" title={isSme ? 'No SME reviews' : 'No peer reviews'} message="There are no reviews for this selection." /></div>
       ) : (
         <div className="row g-3">
-          {state.rows.map((r) => {
+          {[...state.rows].sort((a, b) => Number(isFocus(b)) - Number(isFocus(a))).map((r) => {
             const [tLabel, tTone] = TASK[r.taskStatus] || ['-', 'secondary'];
             return (
-              <div className="col-12 col-xxl-6" key={`${r.documentNo}-${r.questionId}`}>
-                <article className="card nfa-card h-100">
+              <div className="col-12 col-xxl-6" key={r.code}>
+                <article className={`card nfa-card h-100 ${isFocus(r) ? 'border-primary border-2' : ''}`}>
                   <div className="card-header d-flex flex-wrap gap-2 align-items-center">
                     <strong>{r.documentNo}/{r.questionId}</strong>
                     <span className={`nfa-status nfa-status-${tTone}`}>{tLabel}</span>
@@ -136,20 +137,20 @@ export default function PeerReviewPage({ kind }) {
                         <div className="nfa-review-box">
                           <h6><i className="fa fa-user-secret me-2" />Initiator details</h6>
                           <div className="small"><strong>{r.initiator}</strong> · {formatDateTime(r.initiatedOn)}</div>
-                          <SafeHtml html={r.initiatorComment} className="mt-2 small" />
+                          <PlainText text={r.initiatorComment} className="mt-2 small" />
                         </div>
                       </div>
                       <div className="col-12 col-md-6">
                         <div className="nfa-review-box">
                           <h6><i className="fa fa-user me-2" />Reviewer details</h6>
                           <div className="small"><strong>{r.reviewer}</strong> · {formatDateTime(r.reviewedOn)}</div>
-                          {r.reviewerComment ? <SafeHtml html={r.reviewerComment} className="mt-2 small" /> : <div className="mt-2 small text-body-secondary fst-italic">Awaiting your comments</div>}
+                          {r.reviewerComment ? <PlainText text={r.reviewerComment} className="mt-2 small" /> : <div className="mt-2 small text-body-secondary fst-italic">{raised ? 'Awaiting the review' : 'Awaiting your comments'}</div>}
                         </div>
                       </div>
                     </div>
                   </div>
                   <div className="card-footer nfa-approval-actions">
-                    <button className="btn btn-sm btn-primary" disabled={r.taskStatus !== 0} onClick={() => openReply(r)}><i className="fa-solid fa-comment-dots me-1" />Comments</button>
+                    {!raised && <button className="btn btn-sm btn-primary" disabled={r.taskStatus !== 0} onClick={() => openReply(r)}><i className="fa-solid fa-comment-dots me-1" />Comments</button>}
                     <button className="btn btn-sm btn-outline-secondary" onClick={() => setPrintNo(r.documentNo)}><i className="fa fa-print me-1" />Review</button>
                     <button className="btn btn-sm btn-outline-secondary" onClick={() => setFilesNo(r.documentNo)}><i className="fa fa-paperclip me-1" />Files</button>
                   </div>
@@ -164,17 +165,9 @@ export default function PeerReviewPage({ kind }) {
         footer={reply && <><button className="btn btn-light" onClick={() => setReply(null)}>Close</button><LoadingButton loading={reply.saving} icon="fa-solid fa-paper-plane" onClick={sendReply}>Submit</LoadingButton></>}>
         {reply && (
           <>
-            <div className="nfa-review-box mb-3"><div className="small text-body-secondary mb-1">{reply.row.initiator} asked:</div><SafeHtml html={reply.row.initiatorComment} /></div>
-            <RichTextEditor value={reply.text} onChange={(text) => setReply((x) => ({ ...x, text }))} placeholder="Please put your comments here" minHeight={200} />
-            <div className="small mt-2" aria-live="polite">
-              {reply.error
-                ? <span className="text-danger"><i className="fa-solid fa-triangle-exclamation me-1" />{reply.error}</span>
-                : reply.saving
-                  ? <span className="text-body-secondary"><i className="fa-solid fa-spinner fa-spin me-1" />Saving…</span>
-                  : reply.text && reply.text === reply.savedText
-                    ? <span className="text-success"><i className="fa-solid fa-check me-1" />Saved automatically. You can keep editing or close.</span>
-                    : <span className="text-body-secondary"><i className="fa-regular fa-keyboard me-1" />Your remark saves automatically as you type.</span>}
-            </div>
+            <div className="nfa-review-box mb-3"><div className="small text-body-secondary mb-1">{reply.row.initiator} asked:</div><PlainText text={reply.row.initiatorComment} /></div>
+            <PlainTextArea value={reply.text} onChange={(text) => setReply((x) => ({ ...x, text }))} placeholder="Please put your comments here" minHeight={200} />
+            <div className="form-text">At least 10 characters and two words. Your review is saved only when you click Submit.</div>
           </>
         )}
       </Modal>

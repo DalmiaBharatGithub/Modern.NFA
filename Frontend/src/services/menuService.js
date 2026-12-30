@@ -3,7 +3,7 @@ import { API } from './api/apiEndpoints';
 import { ROUTES } from '../routes/routePaths';
 
 // Routes that show a live count badge in the sidebar.
-const BADGE_BY_PATH = { [ROUTES.APPROVAL]: 'pending', [ROUTES.PEER_REVIEW]: 'reviews' };
+const BADGE_BY_PATH = { [ROUTES.APPROVAL]: 'pending', [ROUTES.PEER_REVIEW]: 'reviews', [ROUTES.SME_REVIEW]: 'smeReviews' };
 
 /**
  * GET /api/menu -> sidebar groups. The menu is maintained in the DB

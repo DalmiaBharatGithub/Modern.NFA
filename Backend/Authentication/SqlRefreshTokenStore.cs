@@ -27,4 +27,19 @@ public sealed class SqlRefreshTokenStore(IDbExecutor db, TimeProvider clock) : I
     public Task RevokeAsync(string tokenHash, CancellationToken ct) =>
         db.ExecuteAsync("UPDATE NFA_REFRESH_TOKEN SET NRT_REVOKED_UTC = SYSUTCDATETIME() WHERE NRT_TOKEN_HASH = @Hash AND NRT_REVOKED_UTC IS NULL",
             new { Hash = tokenHash }, ct: ct);
+
+    public async Task<long?> RevokeReusedAsync(string tokenHash, CancellationToken ct)
+    {
+        // Two tabs may refresh at the same moment with the same cookie, so a token used less than 30 seconds ago is not treated as stolen.
+        var id = await db.ExecuteScalarAsync(
+            "SELECT NRT_USER_ID FROM NFA_REFRESH_TOKEN WHERE NRT_TOKEN_HASH = @Hash AND NRT_REVOKED_UTC < DATEADD(SECOND, -30, SYSUTCDATETIME())",
+            new { Hash = tokenHash }, ct: ct);
+        if (id is null or DBNull) return null;
+        var userId = Convert.ToInt64(id);
+        await RevokeAllAsync(userId, ct);
+        return userId;
+    }
+
+    public Task RevokeAllAsync(long userId, CancellationToken ct) =>
+        db.ExecuteAsync("UPDATE NFA_REFRESH_TOKEN SET NRT_REVOKED_UTC = SYSUTCDATETIME() WHERE NRT_USER_ID = @Uid AND NRT_REVOKED_UTC IS NULL", new { Uid = userId }, ct: ct);
 }

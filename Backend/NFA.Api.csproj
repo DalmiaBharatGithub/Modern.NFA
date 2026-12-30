@@ -6,6 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>NFA.Api</RootNamespace>
     <AssemblyName>NFA.Api</AssemblyName>
+    <!-- Shown on the top bar of the website -->
+    <Version>1.2.8</Version>
     <InvariantGlobalization>false</InvariantGlobalization>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);1591</NoWarn>
@@ -24,6 +26,10 @@
     <PackageReference Include="System.DirectoryServices.Protocols" Version="8.0.0" />
     <!-- Swagger / OpenAPI UI -->
     <PackageReference Include="Swashbuckle.AspNetCore" Version="6.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="NFA.Api.Tests" />
   </ItemGroup>
 
   <ItemGroup>

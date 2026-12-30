@@ -7,6 +7,9 @@ public sealed record UserProfileDto(
 
 public sealed record AuthResultDto(string AccessToken, int ExpiresIn, UserProfileDto User);
 
+/// <summary>Public settings of the Microsoft sign-in for the website and the Android app. No secrets: both are public clients (PKCE).</summary>
+public sealed record SsoConfigDto(bool Enabled, string Authority, string TenantId, string ClientId, string MobileRedirectUri);
+
 public sealed record TokenRefreshDto(string AccessToken, int ExpiresIn);
 
 public sealed record PermissionDto(string FormId, int Access, int Create, int Modify, int Delete, int View, int UserType);

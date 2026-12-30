@@ -13,4 +13,10 @@ public interface IOracleEmployeeService
 
     /// <summary>The base64 report exactly as returned by Oracle.</summary>
     Task<string> GetReportBase64Async(CancellationToken ct);
+
+    /// <summary>Address and request as text, without user name and password. Address is empty when the service is not configured.</summary>
+    (string Address, string Request) Describe() => (string.Empty, string.Empty);
+
+    /// <summary>Sends the request and returns the HTTP answer: status and headers, the body, and the employees when the call succeeded.</summary>
+    Task<(bool Ok, string Response, IReadOnlyList<OracleEmployeeDto> Employees)> TestAsync(CancellationToken ct) => throw new NotSupportedException();
 }

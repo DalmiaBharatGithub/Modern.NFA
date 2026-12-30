@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { appConfig } from '../../config/appConfig';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
+import { http } from '../../services/api/httpClient';
+import { API } from '../../services/api/apiEndpoints';
 import { pushService } from '../../services/pushService';
 import { ROUTES } from '../../routes/routePaths';
+import { noticeTitle } from '../../routes/documentLinks';
 import { currentFinancialYear } from '../../utils/formatters';
 import NafaButton from '../nafa/NafaButton';
 
 function Dropdown({ button, children, onOpen, closeOnClickInside = true }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
+  const { pathname, search } = useLocation();
+  useEffect(() => { setOpen(false); }, [pathname, search]);   // the chosen page must not stay covered
   useEffect(() => {
     const h = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
@@ -28,6 +33,11 @@ function Dropdown({ button, children, onOpen, closeOnClickInside = true }) {
 export default function Topbar({ onToggleMobile, notifications = [], unreadCount = 0, onBellOpen, onNotificationClick, onMarkAllRead, onLogout, nafaOpen = false, onToggleNafa }) {
   const { user, method } = useAuth();
   const toast = useToast();
+  const [server, setServer] = useState(null);   // { version, environment } of the API
+  useEffect(() => {
+    if (appConfig.useMockApi) { setServer({ version: appConfig.appVersion, environment: appConfig.envLabel || 'Demo' }); return; }
+    http.get(API.version).then(setServer).catch(() => setServer({}));
+  }, []);
   const [pushOn, setPushOn] = useState(() => pushService.isEnabled());
   const [pushBusy, setPushBusy] = useState(false);
   const pushAvailable = pushService.available();
@@ -50,9 +60,12 @@ export default function Topbar({ onToggleMobile, notifications = [], unreadCount
       <button type="button" className="icon-btn menu-btn" onClick={onToggleMobile} aria-label="Open menu"><i className="fa-solid fa-bars" /></button>
       <div className="top-title">
         <h1><Link to={ROUTES.DASHBOARD} className="text-reset text-decoration-none">{appConfig.appTitle}</Link></h1>
+        <div className="top-versions">
+          <span title="Environment of the API server">{server?.environment || appConfig.envLabel || 'Environment –'}{appConfig.useMockApi ? ' · DEMO DATA' : ''}</span>
+          <span title="Frontend version (website)">Web v{appConfig.appVersion}</span>
+          <span title="Backend version (API)">API {server?.version ? `v${server.version}` : '–'}</span>
+        </div>
       </div>
-      {appConfig.envLabel && <span className="tag tag-amber" title="Environment">{appConfig.envLabel}{appConfig.useMockApi ? ' · DEMO DATA' : ''}</span>}
-      <span className="tag" title="Application version">v{appConfig.appVersion}</span>
       <div className="day-chip d-none d-md-flex"><i className="fa-regular fa-calendar" /><span className="day-txt">{today}</span><b>FY {currentFinancialYear()}</b></div>
 
       {onToggleNafa && <NafaButton open={nafaOpen} onClick={onToggleNafa} />}
@@ -71,7 +84,7 @@ export default function Topbar({ onToggleMobile, notifications = [], unreadCount
         {notifications.slice(0, 12).map((n) => (
           <button type="button" key={n.id} className={`menu-item nfa-notif ${n.read ? '' : 'nfa-notif-unread'}`} onClick={() => onNotificationClick?.(n)}>
             <span className="nfa-notif-body">
-              <span className="nfa-notif-title"><strong>{n.documentNo}</strong> · {n.event}{n.status ? ` · ${n.status}` : ''}</span>
+              <span className="nfa-notif-title"><strong>{n.documentNo}</strong> · {noticeTitle(n)}</span>
               <span className="nfa-notif-desc">{n.description || n.proposalText}</span>
               <span className="nfa-notif-meta">{n.performedBy}{n.date ? ` · ${n.date}` : ''}</span>
             </span>

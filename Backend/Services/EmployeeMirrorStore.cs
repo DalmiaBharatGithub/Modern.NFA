@@ -26,45 +26,63 @@ public sealed class EmployeeMirrorStore(
     private EmployeeMasterColumns C => O.Columns;
     private string Table => QuoteTable(O.MirrorTable);
 
-    public async Task<HashSet<string>> GetCodesAsync(CancellationToken ct) =>
-        (await db.QueryAsync($"SELECT CONVERT(NVARCHAR(100), {Q(C.EmployeeCode)}) CODE FROM {Table} WHERE {Q(C.EmployeeCode)} IS NOT NULL",
-            r => r.Str("CODE"), ct: ct))
-        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    private EmployeeMasterColumns? _columns;
 
-    public async Task<EmployeeMasterRecord?> FindByEmailAsync(string email, CancellationToken ct) =>
-        (await db.QueryAsync($"SELECT TOP(1) * FROM {Table} WHERE {Q(C.Email)} = @Mail", r => EmployeeRowMapper.Map(r, C),
-            new { Mail = email.Trim() }, ct: ct)).FirstOrDefault(x => x is not null);
+    /// <summary>Column names as they are spelled in the MSSQL copy (they can differ from MySQL: employee_id / emmployee_id).</summary>
+    private async Task<EmployeeMasterColumns> ColumnsAsync(CancellationToken ct)
+    {
+        if (_columns is not null) return _columns;
+        var names = await db.QueryAsync("SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@T)", r => r.Str("name"), new { T = Table }, ct: ct);
+        if (names.Count == 0) throw new InvalidOperationException($"EmployeeMaster: table {O.MirrorTable} was not found in the NFA database, or the application login may not read it.");
+        var found = C.ResolveIn(names);
+        if (found.EmployeeCode.Length == 0) throw new InvalidOperationException($"EmployeeMaster: employee code column '{C.EmployeeCode}' not found in {O.MirrorTable}.");
+        return _columns = found;
+    }
+
+    private async Task<List<EmployeeMasterRecord>> RowsAsync(string sql, object? param, CancellationToken ct)
+    {
+        EmployeeMasterColumns? columns = null;
+        return (await db.QueryAsync(sql, r => EmployeeRowMapper.Map(r, columns ??= EmployeeRowMapper.Columns(r, C)), param, ct: ct)).OfType<EmployeeMasterRecord>().ToList();
+    }
+
+    public async Task<HashSet<string>> GetCodesAsync(CancellationToken ct)
+    {
+        var code = Q((await ColumnsAsync(ct)).EmployeeCode);
+        return (await db.QueryAsync($"SELECT CONVERT(NVARCHAR(100), {code}) CODE FROM {Table} WHERE {code} IS NOT NULL", r => r.Str("CODE"), ct: ct))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public async Task<EmployeeMasterRecord?> FindByEmailAsync(string email, CancellationToken ct)
+    {
+        var c = await ColumnsAsync(ct);
+        return c.Email.Length == 0 ? null : (await RowsAsync($"SELECT TOP(1) * FROM {Table} WHERE {Q(c.Email)} = @Mail", new { Mail = email.Trim() }, ct)).FirstOrDefault();
+    }
 
     public async Task<EmployeeMasterRecord?> FindByCodeAsync(string employeeCode, CancellationToken ct) =>
-        (await db.QueryAsync($"SELECT TOP(1) * FROM {Table} WHERE CONVERT(NVARCHAR(100), {Q(C.EmployeeCode)}) = @Code", r => EmployeeRowMapper.Map(r, C),
-            new { Code = employeeCode.Trim() }, ct: ct)).FirstOrDefault(x => x is not null);
+        (await RowsAsync($"SELECT TOP(1) * FROM {Table} WHERE CONVERT(NVARCHAR(100), {Q((await ColumnsAsync(ct)).EmployeeCode)}) = @Code", new { Code = employeeCode.Trim() }, ct)).FirstOrDefault();
 
-    public async Task<List<EmployeeMasterRecord>> GetAllAsync(CancellationToken ct) =>
-        (await db.QueryAsync($"SELECT * FROM {Table}", r => EmployeeRowMapper.Map(r, C), ct: ct)).Where(x => x is not null).Select(x => x!).ToList();
+    public Task<List<EmployeeMasterRecord>> GetAllAsync(CancellationToken ct) => RowsAsync($"SELECT * FROM {Table}", null, ct);
 
     public async Task<List<EmployeeMasterRecord>> GetByCodesAsync(IReadOnlyCollection<string> codes, CancellationToken ct)
     {
         var all = new List<EmployeeMasterRecord>();
+        var code = Q((await ColumnsAsync(ct)).EmployeeCode);
         foreach (var batch in codes.Chunk(500))
         {
             var p = new DbParams();
             var inList = p.AddList("C", batch);
-            all.AddRange((await db.QueryAsync($"SELECT * FROM {Table} WHERE CONVERT(NVARCHAR(100), {Q(C.EmployeeCode)}) IN ({inList})",
-                r => EmployeeRowMapper.Map(r, C), p, ct: ct)).Where(x => x is not null).Select(x => x!));
+            all.AddRange(await RowsAsync($"SELECT * FROM {Table} WHERE CONVERT(NVARCHAR(100), {code}) IN ({inList})", p, ct));
         }
         return all;
     }
 
     public async Task<List<EmployeeMasterRecord>> SearchAsync(string text, int max, CancellationToken ct)
     {
-        var t = text.Trim();
-        var like = "%" + t.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%";
-        var where = new List<string> { $"CONVERT(NVARCHAR(100), {Q(C.EmployeeCode)}) = @Exact" };
-        if (!string.IsNullOrWhiteSpace(C.Email)) where.Add($"{Q(C.Email)} LIKE @Like");
-        if (!string.IsNullOrWhiteSpace(C.Name)) where.Add($"{Q(C.Name)} LIKE @Like");
-        return (await db.QueryAsync($"SELECT TOP(@Max) * FROM {Table} WHERE {string.Join(" OR ", where)}",
-                r => EmployeeRowMapper.Map(r, C), new { Max = max, Exact = t, Like = like }, ct: ct))
-            .Where(x => x is not null).Select(x => x!).ToList();
+        var c = await ColumnsAsync(ct);
+        var like = "%" + text.Trim().Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]") + "%";
+        // CONVERT: the columns may be numeric or (n)text in the copy.
+        var where = new[] { c.EmployeeCode, c.Email, c.Name }.Where(n => n.Length > 0).Select(n => $"CONVERT(NVARCHAR(400), {Q(n)}) LIKE @Like");
+        return await RowsAsync($"SELECT TOP(@Max) * FROM {Table} WHERE {string.Join(" OR ", where)}", new { Max = max, Like = like }, ct);
     }
 
     public async Task<(int Inserted, int Updated)> UpsertAsync(IReadOnlyCollection<EmployeeMasterRecord> rows, CancellationToken ct)
@@ -79,7 +97,8 @@ public sealed class EmployeeMirrorStore(
 
         // ---- MSSQL columns that the copy writes: present in MySQL, not identity / computed / rowversion / sync date ----
         var target = await ReadColumnsAsync(cn, ct);
-        var key = target.FirstOrDefault(c => string.Equals(c.Name, C.EmployeeCode, StringComparison.OrdinalIgnoreCase))
+        var keyName = C.CodeColumnIn(target.Select(c => c.Name));
+        var key = target.FirstOrDefault(c => string.Equals(c.Name, keyName, StringComparison.OrdinalIgnoreCase))
                   ?? throw new InvalidOperationException($"EmployeeMaster: column '{C.EmployeeCode}' not found in {O.MirrorTable}.");
         var sourceNames = distinct.SelectMany(r => r.Values.Keys).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var cols = target.Where(c => c.Writable && sourceNames.Contains(c.Name)).ToList();
@@ -95,7 +114,9 @@ public sealed class EmployeeMirrorStore(
             var dr = table.NewRow();
             foreach (var c in cols)
             {
-                r.Values.TryGetValue(c.Name, out var v);
+                // The key may be spelled differently in MySQL, so it comes from the mapped employee code.
+                object? v = c == key ? r.EmployeeCode : null;
+                if (c != key) r.Values.TryGetValue(c.Name, out v);
                 dr[c.Name] = ConvertTo(v, c, badColumns);
             }
             table.Rows.Add(dr);
@@ -103,18 +124,7 @@ public sealed class EmployeeMirrorStore(
         if (badColumns.Count > 0)
             logger.LogWarning("HR4U copy: some values could not be converted and were stored as NULL / truncated in column(s): {Cols}", string.Join(", ", badColumns));
 
-        var colList = string.Join(", ", cols.Select(c => Q(c.Name)));
-        var nonKey = cols.Where(c => c != key).ToList();
-        var compare = nonKey.Where(c => !NotComparable.Contains(c.SqlType)).ToList();
-        var set = nonKey.Select(c => $"T.{Q(c.Name)} = S.{Q(c.Name)}").ToList();
-        if (syncCol is not null) set.Add($"T.{Q(syncCol.Name)} = GETDATE()");
-
-        var sql = $"MERGE {Table} WITH (HOLDLOCK) AS T USING #EMP_STAGE AS S ON T.{Q(key.Name)} = S.{Q(key.Name)} ";
-        if (set.Count > 0 && compare.Count > 0)
-            sql += $"WHEN MATCHED AND EXISTS (SELECT {string.Join(", ", compare.Select(c => "S." + Q(c.Name)))} " +
-                   $"EXCEPT SELECT {string.Join(", ", compare.Select(c => "T." + Q(c.Name)))}) THEN UPDATE SET {string.Join(", ", set)} ";
-        sql += $"WHEN NOT MATCHED BY TARGET THEN INSERT ({colList}) VALUES ({string.Join(", ", cols.Select(c => "S." + Q(c.Name)))}) " +
-               "OUTPUT $action INTO #EMP_ACT (ACT);";   // OUTPUT must go INTO a table because the target has a trigger
+        var (colList, sql) = MergeSql(key, cols, syncCol);
 
         await using var tx = (SqlTransaction)await cn.BeginTransactionAsync(ct);
         try
@@ -146,6 +156,35 @@ public sealed class EmployeeMirrorStore(
             try { await tx.RollbackAsync(CancellationToken.None); } catch { /* connection already broken */ }
             throw;
         }
+    }
+
+    private (string Columns, string Sql) MergeSql(TargetColumn key, List<TargetColumn> cols, TargetColumn? syncCol)
+    {
+        var colList = string.Join(", ", cols.Select(c => Q(c.Name)));
+        var nonKey = cols.Where(c => c != key).ToList();
+        var compare = nonKey.Where(c => !NotComparable.Contains(c.SqlType)).ToList();
+        var set = nonKey.Select(c => $"T.{Q(c.Name)} = S.{Q(c.Name)}").ToList();
+        if (syncCol is not null) set.Add($"T.{Q(syncCol.Name)} = GETDATE()");
+
+        var sql = $"MERGE {Table} WITH (HOLDLOCK) AS T USING #EMP_STAGE AS S ON T.{Q(key.Name)} = S.{Q(key.Name)} ";
+        if (set.Count > 0 && compare.Count > 0)
+            sql += $"WHEN MATCHED AND EXISTS (SELECT {string.Join(", ", compare.Select(c => "S." + Q(c.Name)))} " +
+                   $"EXCEPT SELECT {string.Join(", ", compare.Select(c => "T." + Q(c.Name)))}) THEN UPDATE SET {string.Join(", ", set)} ";
+        sql += $"WHEN NOT MATCHED BY TARGET THEN INSERT ({colList}) VALUES ({string.Join(", ", cols.Select(c => "S." + Q(c.Name)))}) " +
+               "OUTPUT $action INTO #EMP_ACT (ACT);";   // OUTPUT must go INTO a table because the target has a trigger
+        return (colList, sql);
+    }
+
+    public async Task<string> MergeSqlAsync(CancellationToken ct)
+    {
+        await using var cn = (SqlConnection)factory.Create();
+        await cn.OpenAsync(ct);
+        var target = await ReadColumnsAsync(cn, ct);
+        var keyName = C.CodeColumnIn(target.Select(c => c.Name));
+        if (target.FirstOrDefault(c => string.Equals(c.Name, keyName, StringComparison.OrdinalIgnoreCase)) is not { } key) return string.Empty;
+        var sync = target.FirstOrDefault(c => !string.IsNullOrWhiteSpace(O.SyncDateColumn) && string.Equals(c.Name, O.SyncDateColumn, StringComparison.OrdinalIgnoreCase));
+        var cols = target.Where(c => c.Writable || c == key).ToList();
+        return MergeSql(key, cols, sync).Sql;
     }
 
     private sealed record TargetColumn(string Name, Type ClrType, string SqlType, int MaxLength, bool Writable);

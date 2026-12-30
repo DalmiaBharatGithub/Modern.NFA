@@ -39,12 +39,12 @@ export default function ReportsPage({ report = 'register' }) {
 
   const run = async (filters) => {
     setState((s) => ({ ...s, loading: true }));
-    try { const rows = await logService.search(filters); setState({ loading: false, rows, searched: true }); }
+    try { const rows = await logService.search(filters, 'REPORT'); setState({ loading: false, rows, searched: true }); }
     catch (e) { toast.error(e); setState((s) => ({ ...s, loading: false })); }
   };
 
   useEffect(() => {
-    Promise.all([lookupService.financialYears(), lookupService.nfaTypes(), lookupService.allDocumentTypes(), lookupService.statuses(), lookupService.operatingUnits(), lookupService.departments(), lookupService.users(''), logService.userContext()])
+    Promise.all([lookupService.financialYears(), lookupService.nfaTypes(), lookupService.allDocumentTypes(), lookupService.statuses(), logService.myUnits('REPORT'), lookupService.departments(), lookupService.users(''), logService.userContext()])
       .then(([fy, types, docTypes, statuses, ous, depts, users, ctx]) => {
         setOpts({ fy, types, docTypes, statuses, ous, depts, users });
         const init = { ...EMPTY_FILTERS, financialYears: ctx.defaultFY ? [ctx.defaultFY] : [] };

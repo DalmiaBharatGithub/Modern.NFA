@@ -30,7 +30,7 @@ const EMPTY_HEADER = { businessId: '', ouId: '', prgId: '', docType: '', budget:
  * Replaces routing.aspx (+ JS/js_Routing.js) – release strategy (approval matrix) maintenance.
  * Search needs only Business + OU and lists every strategy of the OU (other fields narrow the list); the list can be downloaded
  * in the upload template format (with Routing ID), edited and uploaded again. Open a strategy from the list to edit, copy or see its logs.
- * Combination: business, OU, PR group, document type, line, budget. Approvers: OU / unit approvers of the OU and universal approvers,
+ * Combination: business, OU, department, document type, line, budget. Approvers: OU / unit approvers of the OU and universal approvers,
  * each only once per strategy. A saved strategy is edited in place (same routing ID), copied to a new combination, or checked in
  * Routing Logs (Present vs Logs). Strategies can also be uploaded from the Excel template.
  */
@@ -49,14 +49,22 @@ export default function RoutingPage({ perms = {} }) {
   const [editing, setEditing] = useState(false); // editing the levels of a saved strategy
   const [busy, setBusy] = useState(null);
   const [modal, setModal] = useState(null);      // 'swap' | 'logs' | 'copy' | 'upload'
-  const [picker, setPicker] = useState(null);    // { mode: 'change'|'insert', index } for the e-mail approver popup (edit mode)
+  const [picker, setPicker] = useState(null);    // { mode: 'change'|'insert', index } for the approver list (edit mode)
   const [results, setResults] = useState(null);  // search list rows (one per level) or null before the first search
   const [listFilter, setListFilter] = useState(null);
+  const [idText, setIdText] = useState('');      // Routing ID box: search by ID
+  const [defaultBusiness, setDefaultBusiness] = useState('');
+  const [options, setOptions] = useState(null);  // document types with DoA, administrator yes / no
 
   useEffect(() => {
     Promise.all([userMasterService.businesses(), lookupService.departments(), lookupService.allDocumentTypes(), routingService.budgetTypes()])
-      .then(([businesses, depts, docTypes, budgets]) => setLk((s) => ({ ...s, businesses, depts, docTypes, budgets })))
+      .then(([businesses, depts, docTypes, budgets]) => {
+        setLk((s) => ({ ...s, businesses, depts, docTypes, budgets }));
+        const cement = String(businesses.find((b) => b.label.trim().toLowerCase() === 'cement')?.value ?? '');
+        setDefaultBusiness(cement); setH((x) => (x.businessId ? x : { ...x, businessId: cement }));
+      })
       .catch((e) => toast.error(e));
+    routingService.switchOptions().then(setOptions).catch(() => {});
   }, [toast]);
 
   // Cascades: business -> OU; OU -> lines and approvers (OU / unit approvers of the OU + universal approvers)
@@ -71,10 +79,20 @@ export default function RoutingPage({ perms = {} }) {
       .then((approvers) => setLk((s) => ({ ...s, approvers }))).catch(() => {});
   }, [h.businessId, h.ouId, h.prgId, h.docType]);
 
-  const frozen = levels.length > 0 || saved;
   const canAddLevels = !saved || editing;
   const canEdit = perms.canModify !== false;
-  const setHeader = (k) => (v) => setH((x) => ({ ...x, [k]: v, ...(k === 'businessId' ? { ouId: '', lineId: '' } : {}), ...(k === 'ouId' ? { lineId: '' } : {}) }));
+  const dirty = editing || (!saved && levels.length > 0);
+  const isDoa = options?.docTypes.some((d) => String(d.value) === String(h.docType) && d.isDoa) === true;
+  const closeStrategy = () => { setLevels([]); setOriginal([]); setRoutingId(''); setIdText(''); setSaved(false); setEditing(false); setAmount(''); setApproverId(''); };
+  /** true = nothing unsaved, or the user agrees to lose it. */
+  const mayLeave = async () => !dirty || confirm({ title: 'Unsaved changes', message: 'The approval levels on the screen are not saved. Continue without saving?', confirmText: 'Continue' });
+  // The selection can always be changed; the strategy on the screen belongs to the old selection and is closed.
+  const setHeader = (k) => async (v) => {
+    if (!(await mayLeave())) return;
+    if (levels.length || saved) closeStrategy();
+    setIdText('');
+    setH((x) => ({ ...x, [k]: v, ...(k === 'businessId' ? { ouId: '', lineId: '' } : {}), ...(k === 'ouId' ? { lineId: '' } : {}) }));
+  };
   const label = (arr, v) => arr.find((o) => String(o.value) === String(v))?.label || '';
   // active lines, plus the strategy's own line when it has been disabled since
   const lineOptions = lk.lines.filter((l) => Number(l.active) === 1 || String(l.value) === String(h.lineId))
@@ -85,7 +103,7 @@ export default function RoutingPage({ perms = {} }) {
   const showSaved = (res) => {
     const ls = res.levels.map((l) => ({ ...l }));
     setLevels(ls); setOriginal(ls); setEditing(false);
-    setRoutingId(res.routingId); setSaved(true);
+    setRoutingId(res.routingId); setIdText(String(res.routingId)); setSaved(true);
     if (res.lineId) setH((x) => ({ ...x, lineId: res.lineId }));
   };
 
@@ -104,17 +122,23 @@ export default function RoutingPage({ perms = {} }) {
     setResults(rows); setListFilter(filter);
     if (!quiet) {
       const n = new Set(rows.map((r) => r.routingId)).size;
-      if (n) toast.success(`${n} release strateg${n === 1 ? 'y' : 'ies'} found.`); else toast.info('No release strategy found for the selected filters.');
+      if (n) toast.success(`${n} release strateg${n === 1 ? 'y' : 'ies'} found.`); else toast.info(filter.routingId ? `No active release strategy has the Routing ID ${filter.routingId}.` : 'No release strategy found for the selected filters.');
     }
     return rows;
   };
 
-  /** Search: Business + OU mandatory; PR group, document type, line and budget narrow the list when chosen. */
+  /** Search: by Routing ID alone, or Business + OU mandatory; department, document type, line and plan narrow the list when chosen. */
   const search = async () => {
-    const err = validateRoutingSearch(h);
+    const id = Number(idText) || 0;
+    const err = validateRoutingSearch(h, id);
     if (err) { toast.warning(err); return; }
+    if (!(await mayLeave())) return;
+    if (dirty) closeStrategy();
     setBusy('search');
-    try { await runList({ ...h }); } catch (e) { toast.error(e); } finally { setBusy(null); }
+    try {
+      const rows = await runList(id ? { routingId: id } : { ...h });
+      if (id && rows.length) openStrategy({ ...rows[0], levels: [...rows].sort((a, b) => a.level - b.level) });
+    } catch (e) { toast.error(e); } finally { setBusy(null); }
   };
 
   /** Load one strategy of the list into the form (edit levels, copy, routing logs, delete). */
@@ -147,7 +171,7 @@ export default function RoutingPage({ perms = {} }) {
       setBusy('add');
       try {
         const existing = await routingService.search(h);
-        if (existing) { showSaved(existing); toast.warning(`A release strategy already exists (Routing ID : ${existing.routingId}). Use Edit Levels to change it.`); return; }
+        if (existing) { showSaved(existing); toast.warning(`A release strategy already exists (Routing ID : ${existing.routingId}). Use Change Release Strategy to change it.`); return; }
       } catch (e) { toast.error(e); return; } finally { setBusy(null); }
     }
     setLevels((ls) => [...ls, {
@@ -161,12 +185,13 @@ export default function RoutingPage({ perms = {} }) {
   // Addition / deletion of an approver re-sequences the LEVEL column automatically (1, 2, 3 …).
   const reseq = (ls) => ls.map((l, x) => ({ ...l, level: x + 1 }));
   const removeRow = (i) => setLevels((ls) => reseq(ls.filter((_, x) => x !== i)));
+  const moveRow = (i, dir) => setLevels((ls) => { const j = i + dir; if (j < 0 || j >= ls.length) return ls; const next = [...ls]; [next[i], next[j]] = [next[j], next[i]]; return reseq(next); });
   const setRowAmount = (i, v) => setLevels((ls) => ls.map((l, x) => (x === i ? { ...l, amount: v } : l)));
 
   // Approver popup result. mode 'change' replaces the approver of levels[index]; mode 'insert' adds a new level at index (0-based) and re-sequences.
   const onPick = (a) => {
     if (!picker) return;
-    const row = { approverId: Number(a.value), approver: (a.name || a.label || '').split(' · ')[0], approverActive: a.approverActive !== false };
+    const row = { approverId: Number(a.value), approver: (a.name || a.label || '').split(' · ')[0], approverActive: a.approverActive !== false, ...(a.amount === undefined ? {} : { amount: a.amount }) };
     setLevels((ls) => {
       if (picker.mode === 'change') return ls.map((l, x) => (x === picker.index ? { ...l, ...row } : l));
       const base = levels[0] || {};
@@ -182,7 +207,7 @@ export default function RoutingPage({ perms = {} }) {
     if (levels.some((l) => String(l.amount).trim() !== '' && (Number.isNaN(Number(l.amount)) || Number(l.amount) < 0))) { toast.warning('Please enter a valid DoA limit (Rs. Lacs) for every level.'); return; }
     const payload = levels.map((l) => ({ level: l.level, approverId: l.approverId, amount: Number(l.amount || 0) }));
     if (editing) {
-      if (!(await confirm({ title: 'Save changes', message: `Replace the approval levels of Routing ID ${routingId} with these ${levels.length} level(s)? The previous levels stay in Routing Logs.`, confirmText: 'Save', tone: 'primary' }))) return;
+      if (!(await confirm({ title: 'Save changes', message: `Replace the approval levels of Routing ID ${routingId} with these ${levels.length} level(s)? The previous levels stay in Routing Logs. ${options?.administrator ? 'NFAs of this strategy that are still in approval get the changed approvers too.' : 'NFAs that exist already keep their approvers.'}`, confirmText: 'Save', tone: 'primary' }))) return;
       setBusy('save');
       try {
         const res = await routingService.update(routingId, payload);
@@ -197,14 +222,14 @@ export default function RoutingPage({ perms = {} }) {
     setBusy('save');
     try {
       const res = await routingService.create({ ...h, lineId: h.lineId ? Number(h.lineId) : null }, payload);
-      setRoutingId(res.routingId); setSaved(true); setOriginal(levels);
+      setRoutingId(res.routingId); setIdText(String(res.routingId)); setSaved(true); setOriginal(levels);
       toast.success(`Routing created successfully. Routing ID : ${res.routingId}`);
       refreshList();
     } catch (e) { toast.error(e.message || 'Error creating routing data and try again'); } finally { setBusy(null); }
   };
 
-  const clearForm = () => { setH(EMPTY_HEADER); setLevels([]); setOriginal([]); setRoutingId(''); setSaved(false); setEditing(false); setAmount(''); setApproverId(''); };
-  const reset = () => { clearForm(); setResults(null); setListFilter(null); };
+  const clearForm = () => { setH({ ...EMPTY_HEADER, businessId: defaultBusiness }); closeStrategy(); };
+  const reset = async () => { if (!(await mayLeave())) return; clearForm(); setResults(null); setListFilter(null); };
   const cancelEdit = () => { setLevels(original); setEditing(false); setAmount(''); setApproverId(''); };
 
   const remove = async () => {
@@ -234,33 +259,47 @@ export default function RoutingPage({ perms = {} }) {
 
   return (
     <div className="container-fluid nfa-page">
-      <PageHeader icon="fa-solid fa-route" title="Release Strategy" subtitle="Define approval levels per business, OU, PR group, document type, line and budget"
-        breadcrumb={['Administration', 'Release Strategy']}
-        actions={<div className="d-flex flex-wrap gap-2">
+      <PageHeader icon="fa-solid fa-route" title="Release Strategy" subtitle="Define approval levels per business, OU, department, document type, line and plan"
+        breadcrumb={['Administration', 'Release Strategy']} />
+
+      {/* Stays below the top bar while the page scrolls. */}
+      <div className="card nfa-card nfa-routing-bar mb-3">
+        <div className="card-body">
           <LoadingButton loading={busy === 'template'} className="btn btn-outline-success" icon="fa-regular fa-file-excel" onClick={template}>Download Blank Template</LoadingButton>
           <button className="btn btn-outline-success" onClick={() => setModal('upload')} disabled={!canEdit}><i className="fa-solid fa-file-arrow-up me-1" />Upload Excel</button>
+          <span className="me-auto">
+            {saved && !editing && <span className="nfa-status nfa-status-success"><i className="fa-solid fa-database" />Saved · ID {routingId}</span>}
+            {editing && <span className="nfa-status nfa-status-warning"><i className="fa-regular fa-pen-to-square" />Changing · ID {routingId}</span>}
+            {!saved && levels.length > 0 && <span className="nfa-status nfa-status-warning"><i className="fa-regular fa-pen-to-square" />Unsaved</span>}
+          </span>
           <button className="btn btn-outline-primary" onClick={() => setModal('swap')} disabled={!canEdit}><i className="fa-solid fa-right-left me-1" />Switch Approver</button>
-        </div>} />
+          <LoadingButton loading={busy === 'save'} icon="fa-regular fa-floppy-disk" onClick={save} disabled={(saved && !editing) || !levels.length || !canEdit}>Save</LoadingButton>
+          <LoadingButton loading={busy === 'delete'} icon="fa-regular fa-trash-can" className="btn btn-outline-danger" onClick={remove} disabled={!routingId || editing || perms.canDelete === false}>Delete</LoadingButton>
+        </div>
+      </div>
 
       <div className="card nfa-card mb-3">
         <div className="card-body">
           <div className="row g-3">
-            <div className="col-12 col-sm-6 col-xl-4"><FormField label="Business" required><SelectInput value={h.businessId} onChange={setHeader('businessId')} options={lk.businesses} disabled={frozen} placeholder="SELECT" /></FormField></div>
+            <div className="col-12 col-sm-6 col-xl-4"><FormField label="Business" required><SelectInput value={h.businessId} onChange={setHeader('businessId')} options={lk.businesses} placeholder="SELECT" /></FormField></div>
             {/* OU and Line share one column: Line sits next to OU in the space OU used to occupy alone. */}
             <div className="col-12 col-sm-6 col-xl-4">
               <div className="row g-2">
-                <div className="col-7"><FormField label="OU" required><SelectInput value={h.ouId} onChange={setHeader('ouId')} options={lk.ous} disabled={frozen || !h.businessId} placeholder="SELECT" /></FormField></div>
-                <div className="col-5"><FormField label="Line"><SelectInput value={h.lineId} onChange={setHeader('lineId')} options={lineOptions} disabled={frozen || !h.ouId} placeholder={lineOptions.length ? 'No line' : 'No lines'} /></FormField></div>
+                <div className="col-7"><FormField label="OU" required><SelectInput value={h.ouId} onChange={setHeader('ouId')} options={lk.ous} disabled={!h.businessId} placeholder="SELECT" /></FormField></div>
+                <div className="col-5"><FormField label="Line"><SelectInput value={h.lineId} onChange={setHeader('lineId')} options={lineOptions} disabled={!h.ouId} placeholder={lineOptions.length ? 'No line' : 'No lines'} /></FormField></div>
               </div>
             </div>
-            <div className="col-12 col-sm-6 col-xl-4"><FormField label="PR Group" required><SelectInput value={h.prgId} onChange={setHeader('prgId')} options={lk.depts} disabled={frozen || !h.ouId} placeholder="SELECT" /></FormField></div>
-            <div className="col-12 col-sm-6 col-xl-3"><FormField label="Document Type" required><SelectInput value={h.docType} onChange={setHeader('docType')} options={lk.docTypes} disabled={frozen} placeholder="SELECT" /></FormField></div>
-            <div className="col-12 col-sm-6 col-xl-3"><FormField label="Budgeted / Non-Budgeted" required><SelectInput value={h.budget} onChange={setHeader('budget')} options={lk.budgets} disabled={frozen} placeholder="SELECT" /></FormField></div>
-            <div className="col-12 col-sm-6 col-xl-3"><FormField label="Routing ID"><input className="form-control" readOnly value={routingId} placeholder="Routing ID" /></FormField></div>
+            <div className="col-12 col-sm-6 col-xl-4"><FormField label="Department" required><SelectInput value={h.prgId} onChange={setHeader('prgId')} options={lk.depts} disabled={!h.ouId} placeholder="SELECT" /></FormField></div>
+            <div className="col-12 col-sm-6 col-xl-4"><FormField label="Document Type" required><SelectInput value={h.docType} onChange={setHeader('docType')} options={lk.docTypes} placeholder="SELECT" /></FormField></div>
+            <div className="col-12 col-sm-6 col-xl-4"><FormField label="Plan" required><SelectInput value={h.budget} onChange={setHeader('budget')} options={lk.budgets} placeholder="SELECT" /></FormField></div>
+            <div className="col-12 col-sm-6 col-xl-4"><FormField label="Routing ID" htmlFor="rt-id">
+              <input id="rt-id" className="form-control" inputMode="numeric" autoComplete="off" maxLength={12} value={idText} placeholder="Search with the Routing ID alone"
+                onChange={(e) => setIdText(e.target.value.replace(/\D/g, ''))} onKeyDown={(e) => { if (e.key === 'Enter') search(); }} />
+            </FormField></div>
           </div>
 
           {/* Approver and DoA Limit on one line, then Add Level — composing a new strategy. In Edit mode, approvers are
-              changed / added from the grid via the e-mail popup, so this composer is hidden. */}
+              changed / added from the grid with the approver list, so this composer is hidden. */}
           {!saved && (
           <div className="nfa-upload-box mt-3 mb-0">
             <div className="row g-3 align-items-end">
@@ -278,14 +317,11 @@ export default function RoutingPage({ perms = {} }) {
           </div>
           )}
 
-          {/* Search / Reset on the same line as Save and Delete. Search needs only Business + OU. */}
-          <div className="nfa-routing-actions mt-3">
-            <LoadingButton loading={busy === 'search'} icon="fa fa-search" className="btn btn-outline-secondary" onClick={search} disabled={editing}
-              title="Business and OU are required; PR Group, Document Type, Line and Budget narrow the list">Search</LoadingButton>
+          {/* Search needs only Business + OU. */}
+          <div className="nfa-routing-actions justify-content-end mt-3">
+            <LoadingButton loading={busy === 'search'} icon="fa fa-search" className="btn btn-outline-secondary" onClick={search}
+              title="Routing ID alone, or Business and OU; Department, Document Type, Line and Plan narrow the list">Search</LoadingButton>
             <button className="btn btn-outline-secondary" onClick={reset} disabled={!!busy}><i className="fa-solid fa-rotate-left me-1" />Reset</button>
-            <span className="flex-grow-1" />
-            <LoadingButton loading={busy === 'save'} icon="fa-regular fa-floppy-disk" onClick={save} disabled={(saved && !editing) || !levels.length || !canEdit}>{editing ? 'Save Changes' : 'Save'}</LoadingButton>
-            <LoadingButton loading={busy === 'delete'} icon="fa-regular fa-trash-can" className="btn btn-outline-danger" onClick={remove} disabled={!routingId || editing || perms.canDelete === false}>Delete</LoadingButton>
           </div>
         </div>
       </div>
@@ -308,15 +344,15 @@ export default function RoutingPage({ perms = {} }) {
                     <span className={String(r.routingId) === String(routingId) ? 'fw-bold text-primary' : 'fw-semibold'}>{r.routingId}</span>
                     {inactive && <span className="badge text-bg-danger" title="This release strategy has an inactive approver and cannot be used until it is fixed">Inactive</span>}
                   </span>; } },
-                { key: 'prGroup', header: 'PR Group' },
+                { key: 'prGroup', header: 'Department' },
                 { key: 'docTypeName', header: 'Document Type' },
                 { key: 'line', header: 'Line', render: (r) => r.line || '—' },
-                { key: 'budgetName', header: 'Budget', hideOnMobile: true },
-                { key: 'approvers', header: 'Approvers (level · DoA Lacs)', sortable: false, render: (r) => r.levels.map((l) => (
-                  <div key={l.level} className="small text-nowrap d-flex align-items-center gap-2">
+                { key: 'budgetName', header: 'Plan', hideOnMobile: true },
+                { key: 'approvers', header: 'Approvers (level · DoA Lacs)', sortable: false, render: (r) => <div>{r.levels.map((l) => (
+                  <div key={l.level} className="small d-flex align-items-center gap-2">
                     <StatusDot active={l.approverActive !== false} />
                     <span className={l.approverActive === false ? 'text-danger' : ''}>L{l.level} · {l.approver}{l.approverActive === false ? ' (inactive)' : ''} · {formatLacs(l.amount)}</span>
-                  </div>)) },
+                  </div>))}</div> },
                 { key: 'open', header: '', sortable: false, className: 'text-end', render: (r) => (
                   <button className="btn btn-sm btn-outline-primary" onClick={() => openStrategy(r)} disabled={editing}><i className="fa-regular fa-folder-open me-1" />Open</button>) },
               ]} />
@@ -328,35 +364,39 @@ export default function RoutingPage({ perms = {} }) {
         <div className="card-header d-flex flex-wrap gap-2 justify-content-between align-items-center">
           <span><i className="fa-solid fa-layer-group me-2" />Approval levels</span>
           <div className="d-flex flex-wrap gap-2 align-items-center">
-            {saved && !editing && <span className="nfa-status nfa-status-success"><i className="fa-solid fa-database" />Saved · ID {routingId}</span>}
-            {editing && <span className="nfa-status nfa-status-warning"><i className="fa-regular fa-pen-to-square" />Editing · ID {routingId}</span>}
-            {!saved && levels.length > 0 && <span className="nfa-status nfa-status-warning"><i className="fa-regular fa-pen-to-square" />Unsaved</span>}
             {saved && !editing && <>
-              <button className="btn btn-sm btn-outline-primary" onClick={() => setEditing(true)} disabled={!canEdit}><i className="fa-regular fa-pen-to-square me-1" />Edit Levels</button>
+              <button className="btn btn-sm btn-outline-primary" onClick={() => setEditing(true)} disabled={!canEdit}><i className="fa-regular fa-pen-to-square me-1" />Change Release Strategy</button>
               <button className="btn btn-sm btn-outline-primary" onClick={() => setModal('copy')} disabled={!canEdit}><i className="fa-regular fa-copy me-1" />Copy Release Strategy</button>
               <button className="btn btn-sm btn-outline-secondary" onClick={() => setModal('logs')}><i className="fa-solid fa-clock-rotate-left me-1" />Routing Logs</button>
             </>}
-            {editing && <button className="btn btn-sm btn-outline-primary" onClick={() => setPicker({ mode: 'insert', index: levels.length })}><i className="fa-solid fa-user-plus me-1" />Add approver at end</button>}
-            {editing && <button className="btn btn-sm btn-light" onClick={cancelEdit}><i className="fa-solid fa-xmark me-1" />Cancel edit</button>}
+            {editing && <button className="btn btn-sm btn-outline-primary" onClick={() => setPicker({ mode: 'insert', index: levels.length })}><i className="fa-solid fa-user-plus me-1" />Add Approver</button>}
+            {editing && <button className="btn btn-sm btn-light" onClick={cancelEdit}><i className="fa-solid fa-xmark me-1" />Cancel</button>}
           </div>
         </div>
         <div className="card-body p-0">
-          <DataTable rows={levels} searchable={false} pageSize={20} rowKey={(r) => `${r.level}-${r.approverId}`}
+          <DataTable rows={levels} searchable={false} pageSize={20} rowKey={(r) => `${r.approverId}-${levels.filter((l) => l.approverId === r.approverId).indexOf(r)}`}
             emptyTitle="No approval levels" emptyMessage="Search with Business and OU and Open a strategy from the list, or select the full combination and Add approvers level by level." emptyIcon="fa-solid fa-route"
             columns={[
               { key: 'status', header: 'Status', sortable: false, className: 'text-center', render: (r) => <StatusDot active={r.approverActive !== false} /> },
-              { key: 'level', header: 'Level', render: (r) => <span className="nfa-level">L-{String(r.level).padStart(2, '0')}</span>, sortable: false },
+              { key: 'level', header: 'Level', className: 'text-nowrap', sortable: false, render: (r) => (
+                <span className="d-inline-flex align-items-center gap-1">
+                  <span className="nfa-level">L-{String(r.level).padStart(2, '0')}</span>
+                  {canAddLevels && canEdit && <>
+                    <button type="button" className="btn btn-sm btn-outline-secondary py-0 px-1" title="Move up" aria-label={`Move ${r.approver} up`} disabled={r.level === 1} onClick={() => moveRow(levels.indexOf(r), -1)}><i className="fa-solid fa-arrow-up" /></button>
+                    <button type="button" className="btn btn-sm btn-outline-secondary py-0 px-1" title="Move down" aria-label={`Move ${r.approver} down`} disabled={r.level === levels.length} onClick={() => moveRow(levels.indexOf(r), 1)}><i className="fa-solid fa-arrow-down" /></button>
+                  </>}
+                </span>) },
               { key: 'approver', header: 'Approver', sortable: false, render: (r) => (
                 <span className="d-inline-flex align-items-center gap-2">
                   <span className={`fw-semibold ${r.approverActive === false ? 'text-danger' : ''}`}>{r.approver}{r.approverActive === false ? ' (inactive)' : ''}</span>
-                  {editing && <button className="btn btn-sm btn-link p-0 text-decoration-none" title="Change approver (by e-mail)"
+                  {editing && <button className="btn btn-sm btn-link p-0 text-decoration-none" title="Change approver"
                     onClick={() => setPicker({ mode: 'change', index: levels.indexOf(r) })}><i className="fa-solid fa-pen-to-square" /></button>}
                 </span>) },
               { key: 'business', header: 'Business', hideOnMobile: true, sortable: false },
               { key: 'ou', header: 'OU', sortable: false },
-              { key: 'prGroup', header: 'PR Group', hideOnMobile: true, sortable: false },
+              { key: 'prGroup', header: 'Department', hideOnMobile: true, sortable: false },
               { key: 'docTypeName', header: 'Document Type', sortable: false },
-              { key: 'budgetName', header: 'Budget', hideOnMobile: true, sortable: false },
+              { key: 'budgetName', header: 'Plan', hideOnMobile: true, sortable: false },
               { key: 'amount', header: 'DoA Limit (Lacs)', className: 'text-end', sortable: false, render: (r, i) => (canAddLevels
                 ? <input className="form-control form-control-sm text-end ms-auto" style={{ maxWidth: 130 }} inputMode="decimal" value={r.amount}
                     onChange={(e) => setRowAmount(levels.indexOf(r), sanitizeNumber(e.target.value))} aria-label={`DoA limit level ${r.level}`} />
@@ -376,11 +416,12 @@ export default function RoutingPage({ perms = {} }) {
       <RoutingLogsModal routingId={modal === 'logs' ? routingId : null} onClose={() => setModal(null)} />
       {modal === 'copy' && copySource && (
         <CopyStrategyModal source={copySource} lookups={lk} onClose={() => setModal(null)}
-          onCopied={(target, newId) => { setModal(null); setH({ ...EMPTY_HEADER, ...target }); setLevels([]); setSaved(false); setRoutingId('');
+          onCopied={(target, newId) => { setModal(null); closeStrategy(); setH({ ...EMPTY_HEADER, ...target });
             toast.info(`Search the new combination to view Routing ID ${newId}.`); }} />
       )}
       <RoutingUploadModal show={modal === 'upload'} onClose={() => setModal(null)} onSaved={refreshAfterSwitch} />
-      <ApproverPickModal show={!!picker} ouId={h.ouId} excludeIds={picker ? excludeIds(picker.mode === 'change' ? picker.index : -1) : []}
+      <ApproverPickModal show={!!picker} approvers={lk.approvers} askDoa={isDoa} amount={picker?.mode === 'change' ? levels[picker.index]?.amount : ''}
+        excludeIds={picker ? excludeIds(picker.mode === 'change' ? picker.index : -1) : []}
         title={picker?.mode === 'change' ? `Change approver · Level ${picker.index + 1}` : `Add approver · at Level ${(picker?.index ?? 0) + 1}`}
         onPick={onPick} onClose={() => setPicker(null)} />
     </div>

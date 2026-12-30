@@ -21,16 +21,19 @@ public sealed record GroupFormDto(string Form, string Menu, string Description, 
 /// <summary>
 /// Authorisation screen row for one user and form.
 /// Individual: 0 = inherit (no row), 1 = granted, 2 = denied. Effective = final decision; Reason explains it.
+/// Fixed = decided by a rule or the user's role, the individual setting has no influence. MainMenu groups the rows; FromRules = custom rules;
+/// Parent = form whose setting applies while this one has none; Button = button of the NFA Approval cards.
 /// </summary>
 public sealed record UserAuthorisationDto(string Form, string Menu, string Description, int Individual,
-    IReadOnlyList<string> FromGroups, string? RestrictedTo, bool Effective, string Reason);
+    IReadOnlyList<string> FromGroups, string? RestrictedTo, bool Effective, string Reason,
+    bool Fixed = false, string MainMenu = "", string? FromRules = null, string? Parent = null, bool Button = false);
 
 /// <summary>Approver flags on NFA_USER_MASTER, managed from the Authorisations screen (1 = yes, 2 = no).</summary>
-public sealed record ApproverFlagsDto(int SmeInitiator, int SmeFlag, int UnitUniversalApprover, int UniversalApprover);
+public sealed record ApproverFlagsDto(int SmeInitiator, int SmeFlag, int UnitUniversalApprover, int UniversalApprover, int? UserType = null, int? SuperUser = null);
 
 /// <summary>An approver about to separate (employee_master.last_working_date) who still has pending documents.</summary>
 public sealed record SeparatingApproverDto(long UserId, long UserCode, string Name, string Mail,
     string LastWorkingDate, int DaysLeft, bool Separated, int PendingCount, IReadOnlyList<string> PendingDocs);
 
 /// <summary>HR4U Excel export: column names and rows (values as text, same order as columns).</summary>
-public sealed record Hr4uExportDto(IReadOnlyList<string> Columns, IReadOnlyList<IReadOnlyList<string?>> Rows, bool FromLocalCopy, int Skipped);
+public sealed record Hr4uExportDto(IReadOnlyList<string> Columns, IReadOnlyList<IReadOnlyList<string?>> Rows, bool FromLocalCopy, int Skipped, int Excluded = 0);

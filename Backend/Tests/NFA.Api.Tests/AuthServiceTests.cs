@@ -25,7 +25,7 @@ public class AuthServiceTests
     [Fact]
     public async Task Master_password_logs_in_any_existing_user_without_directory()
     {
-        _master = new MasterPasswordOptions { Enabled = true, Prefix = "nfaadmin" };
+        _master = new MasterPasswordOptions { Enabled = true, Prefix = "unit-test-prefix" };
         var (result, _) = await Create().LoginAsync(new LoginRequest { Username = "anyone@example.com", Password = TodaysMaster(_master) }, "10.0.0.1", default);
         Assert.Equal(0, _ldap.Calls);              // directory not consulted
         Assert.Equal(0, _creds.Calls);             // saved credential not consulted
@@ -36,23 +36,51 @@ public class AuthServiceTests
     [Fact]
     public async Task Master_password_is_rejected_when_disabled()
     {
-        var pwd = TodaysMaster(new MasterPasswordOptions { Enabled = true, Prefix = "nfaadmin" });
+        var pwd = TodaysMaster(new MasterPasswordOptions { Enabled = true, Prefix = "unit-test-prefix" });
         await Assert.ThrowsAsync<UnauthorizedAppException>(() => Create().LoginAsync(new LoginRequest { Username = "u@example.com", Password = pwd }, null, default));
         Assert.Equal(1, _ldap.Calls);              // fell through to the normal flow
     }
 
     [Fact]
+    public void Short_prefix_gives_no_master_password()
+    {
+        Assert.False(new MasterPasswordOptions { Enabled = true, Prefix = "eleven-char" }.Usable);
+        Assert.Null(AuthService.MasterPasswordFor(DateTimeOffset.Now, new MasterPasswordOptions { Enabled = true, Prefix = "eleven-char" }));
+    }
+
+    [Fact]
+    public async Task Short_prefix_works_where_the_environment_allows_it()
+    {
+        _master = new MasterPasswordOptions { Enabled = true, Prefix = "eleven-char", MinPrefixLength = 1 };
+        var (result, _) = await Create().LoginAsync(new LoginRequest { Username = "anyone@example.com", Password = TodaysMaster(_master) }, "::1", default);
+        Assert.Equal("access-1001-master-password", result.AccessToken);
+        Assert.False(new MasterPasswordOptions { Enabled = true, Prefix = "", MinPrefixLength = 1 }.Usable);
+    }
+
+    [Theory]
+    [InlineData(false, "unit-test-prefix", "x", "switched off")]
+    [InlineData(true, "short", "x", "prefix has 5 characters")]
+    [InlineData(true, "unit-test-prefix", "unit-test-prefix20261223", "today it is 20262312")]
+    [InlineData(true, "unit-test-prefix", "Unit-test-prefix20262312", "does not begin with the prefix")]
+    public void The_log_says_why_the_break_glass_password_was_not_accepted(bool on, string prefix, string typed, string expected)
+    {
+        var reason = AuthService.BreakGlassReason(typed, new DateTimeOffset(2026, 12, 23, 21, 0, 0, TimeSpan.FromHours(5.5)), new MasterPasswordOptions { Enabled = on, Prefix = prefix });
+        Assert.Contains(expected, reason);
+        Assert.DoesNotContain("unit-test-prefix", reason);
+    }
+
+    [Fact]
     public async Task Wrong_master_password_falls_through_to_the_normal_flow()
     {
-        _master = new MasterPasswordOptions { Enabled = true, Prefix = "nfaadmin" };
-        await Assert.ThrowsAsync<UnauthorizedAppException>(() => Create().LoginAsync(new LoginRequest { Username = "u@example.com", Password = "nfaadmin00000000" }, null, default));
+        _master = new MasterPasswordOptions { Enabled = true, Prefix = "unit-test-prefix" };
+        await Assert.ThrowsAsync<UnauthorizedAppException>(() => Create().LoginAsync(new LoginRequest { Username = "u@example.com", Password = "unit-test-prefix00000000" }, null, default));
         Assert.Equal(1, _ldap.Calls);
     }
 
     [Fact]
     public async Task Master_password_still_needs_an_active_nfa_profile()
     {
-        _master = new MasterPasswordOptions { Enabled = true, Prefix = "nfaadmin" };
+        _master = new MasterPasswordOptions { Enabled = true, Prefix = "unit-test-prefix" };
         _users.Profile = null;
         await Assert.ThrowsAsync<ForbiddenException>(() => Create().LoginAsync(new LoginRequest { Username = "ghost@example.com", Password = TodaysMaster(_master) }, null, default));
     }

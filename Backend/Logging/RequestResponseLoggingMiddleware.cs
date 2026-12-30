@@ -19,7 +19,8 @@ public sealed class RequestResponseLoggingMiddleware(
 
     public async Task InvokeAsync(HttpContext context)
     {
-        if (!context.Request.Path.StartsWithSegments("/api"))
+        // The notification stream stays open for minutes and must not be collected in memory.
+        if (!context.Request.Path.StartsWithSegments("/api") || context.Request.Path.StartsWithSegments(Controllers.NotificationsController.StreamPath))
         {
             await next(context);
             return;
@@ -54,8 +55,10 @@ public sealed class RequestResponseLoggingMiddleware(
         var uid = long.TryParse(ctx.User.FindFirst(NfaClaims.UserId)?.Value, out var u) ? u : (long?)null;
         var user = ctx.User.FindFirst("name")?.Value;
         var ip = ctx.Connection.RemoteIpAddress?.ToString();
-        var maskedReq = masker.Mask(request);
-        var maskedRes = masker.Mask(response);
+        var maskedReq = OneLine(masker.Mask(request));
+        var maskedRes = status >= 400 || options.Value.LogSuccessResponses ? OneLine(masker.Mask(response)) : string.Empty;
+        var path = OneLine(ctx.Request.Path.Value);
+        var query = OneLine(masker.Mask(ctx.Request.QueryString.Value));
         string? message = null;
         if (!string.IsNullOrEmpty(response))
         {
@@ -65,14 +68,17 @@ public sealed class RequestResponseLoggingMiddleware(
 
         var level = status >= 500 ? LogLevel.Error : status >= 400 ? LogLevel.Warning : LogLevel.Information;
         _api.Log(level, "{Method} {Path}{Query} -> {Status} in {Ms} ms | user={User} ip={Ip} | req={Req} | res={Res}",
-            ctx.Request.Method, ctx.Request.Path, ctx.Request.QueryString, status, ms, user ?? "-", ip, maskedReq, maskedRes);
+            ctx.Request.Method, path, query, status, ms, user ?? "-", ip, maskedReq, maskedRes);
 
         dbLog.Enqueue(new ApplicationLogEntry(
             CorrelationIdMiddleware.Get(ctx), uid, user, level.ToString(), "API",
             ctx.GetRouteValue("controller")?.ToString(), ctx.GetRouteValue("action")?.ToString(),
-            ctx.Request.Path + ctx.Request.QueryString, ctx.Request.Method, maskedReq, maskedRes, status, message, ms,
+            path + query, ctx.Request.Method, maskedReq, maskedRes, status, message, ms,
             null, null, ip, DateTime.Now));
     }
+
+    /// <summary>Text from the caller must not be able to start a new log line.</summary>
+    internal static string OneLine(string? s) => (s ?? string.Empty).Replace("\r", "\\r").Replace("\n", "\\n");
 
     private async Task<string?> ReadRequestAsync(HttpRequest req)
     {

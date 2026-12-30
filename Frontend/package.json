@@ -1,13 +1,14 @@
 {
   "name": "nfa-web",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.2.8",
   "type": "module",
   "description": "NFA (Notes For Approval) - React 18 + Bootstrap 5 front end",
   "scripts": {
     "dev": "vite",
     "start": "vite",
     "build": "vite build",
+    "build:app": "vite build --mode app --outDir ../Mobile/Android/app/src/main/assets/www --emptyOutDir",
     "preview": "vite preview",
     "test": "vitest run",
     "verify:offline": "node scripts/verify-offline.mjs",
@@ -31,5 +32,8 @@
     "bootstrap": "^5.3.3",
     "vite": "^6.0.7",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "exceljs": { "unzipper": "^0.12.5", "uuid": "^11.1.1" }
   }
 }

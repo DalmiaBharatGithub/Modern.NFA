@@ -18,7 +18,7 @@ namespace NFA.Api.Services;
 public sealed class AuthService(
     IUserDirectory users, ICredentialStore credentials, ILdapAuthenticator ldap, IEntraIdTokenValidator entra,
     ITokenService tokens, IRefreshTokenStore refreshStore, IOptions<JwtOptions> jwt, IOptions<ApplicationOptions> app,
-    IOptions<MasterPasswordOptions> masterPassword, TimeProvider clock, ILoggerFactory loggerFactory) : IAuthService
+    IOptions<MasterPasswordOptions> masterPassword, TimeProvider clock, ILoggerFactory loggerFactory, LoginThrottle? throttle = null) : IAuthService
 {
     private readonly MasterPasswordOptions _master = masterPassword.Value;
 
@@ -33,11 +33,31 @@ public sealed class AuthService(
         var userName = request.Username.Trim();
         if (userName.Contains('\\')) userName = userName[(userName.LastIndexOf('\\') + 1)..];
 
+        if (throttle?.IsBlocked(userName, ip) == true)
+        {
+            _auth.LogWarning("Login refused for {User} from {Ip}: too many failed attempts", userName, ip);
+            throw new AppException(StatusCodes.Status429TooManyRequests, "Too many failed sign-in attempts. Please wait 15 minutes and try again.");
+        }
+        try
+        {
+            var result = await LoginCoreAsync(userName, request, ip, ct);
+            throttle?.Succeeded(userName, ip);
+            return result;
+        }
+        catch (UnauthorizedAppException)
+        {
+            throttle?.Failed(userName, ip);
+            _auth.LogInformation("Break-glass password for {User}: {Reason}", userName, BreakGlassReason(request.Password, clock.GetLocalNow(), _master));
+            throw;
+        }
+    }
+
+    private async Task<(AuthResultDto Result, string RefreshToken)> LoginCoreAsync(string userName, LoginRequest request, string? ip, CancellationToken ct)
+    {
         UserProfileDto? profile = null;
         string method;
 
-        // Master ("break-glass") password: nfaadmin + today (yyyyddMM). Works for any active user whose login / mail is in
-        // NFA_USER_MASTER, without the directory. Predictable by design – see MasterPasswordOptions. Every use is logged.
+        // Master ("break-glass") password: off unless the server settings switch it on, see MasterPasswordOptions. Every use is logged.
         if (IsMasterPassword(request.Password))
         {
             profile = await users.FindByLoginOrEmailAsync(userName, ct)
@@ -89,7 +109,17 @@ public sealed class AuthService(
 
     /// <summary>The master password for a given day, or null when it is disabled: prefix + date as yyyyddMM (year, day, month).</summary>
     public static string? MasterPasswordFor(DateTimeOffset localNow, MasterPasswordOptions o) =>
-        o.Enabled ? (o.Prefix ?? string.Empty) + localNow.ToString("yyyyddMM", CultureInfo.InvariantCulture) : null;
+        o.Usable ? o.Prefix + localNow.ToString("yyyyddMM", CultureInfo.InvariantCulture) : null;
+
+    /// <summary>For the log only: why the typed password was not accepted as break-glass password. Never contains the prefix or the typed text.</summary>
+    public static string BreakGlassReason(string typed, DateTimeOffset localNow, MasterPasswordOptions o)
+    {
+        if (!o.Enabled) return "switched off (Auth:MasterPassword:Enabled is not true for this API)";
+        if (!o.Usable) return $"prefix has {o.Prefix?.Length ?? 0} characters, at least {o.MinPrefixLength} are needed in this environment";
+        return typed.StartsWith(o.Prefix, StringComparison.Ordinal)
+            ? $"prefix correct, date part wrong; today it is {localNow.ToString("yyyyddMM", CultureInfo.InvariantCulture)} (year, day, month)"
+            : "the typed password does not begin with the prefix set on the server (capital and small letters matter)";
+    }
 
     /// <summary>true when the master password is enabled and <paramref name="password"/> equals today's master password (local time). Constant-time compare.</summary>
     private bool IsMasterPassword(string password)
@@ -114,8 +144,14 @@ public sealed class AuthService(
     public async Task<(TokenRefreshDto Result, string RefreshToken)> RefreshAsync(string refreshToken, string? ip, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(refreshToken)) throw new UnauthorizedAppException("Your session has expired. Please sign in again.");
-        var consumed = await refreshStore.ConsumeAsync(tokens.Hash(refreshToken), ip, ct)
-                       ?? throw new UnauthorizedAppException("Your session has expired. Please sign in again.");
+        var hash = tokens.Hash(refreshToken);
+        if (await refreshStore.ConsumeAsync(hash, ip, ct) is not { } consumed)
+        {
+            // A token that was already used comes back only when it was copied: end every session of that user.
+            if (await refreshStore.RevokeReusedAsync(hash, ct) is { } owner)
+                _auth.LogWarning("Refresh token reuse for user {Id} from {Ip}: all sessions of the user were revoked", owner, ip);
+            throw new UnauthorizedAppException("Your session has expired. Please sign in again.");
+        }
         var profile = await users.FindByIdAsync(consumed.UserId, ct)
                       ?? throw new UnauthorizedAppException("Your account is no longer active. Please contact your administrator.");
         var (result, next) = await IssueAsync(profile, consumed.AuthMethod, ip, ct);

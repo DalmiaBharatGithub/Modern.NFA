@@ -56,8 +56,9 @@ public sealed record ApprovalLevelDto(
 /// <summary>Body for sending an approval reminder to a specific approver.</summary>
 public sealed record RemindRequest(long ApproverId);
 
+/// <param name="Reason">Why a strategy that is allocated to the user is not used.</param>
 /// <summary>Release strategy ID (NR_CODE), its highest DoA amount in Lacs, and whether the document type is DoA-governed (NDT_DOA_FLAG = 1).</summary>
-public sealed record RoutingInfoDto(long? RoutingId, decimal? MaxAmount, bool IsDoa, bool Allocated = true);
+public sealed record RoutingInfoDto(long? RoutingId, decimal? MaxAmount, bool IsDoa, bool Allocated = true, string? Reason = null);
 
 /// <summary>Body for the "request allocation" envelope action (release strategy present but not allocated).</summary>
 public sealed record RequestAllocationDto(long StrategyId, int DocType, int Budget);

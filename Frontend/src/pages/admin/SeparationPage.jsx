@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import PageHeader from '../../components/common/PageHeader';
 import LoadingButton from '../../components/common/LoadingButton';
 import { LoadingBlock } from '../../components/common/Loader';
+import UnitLimitNote, { useUnitScope } from '../../components/admin/UnitLimitNote';
 import { useToast } from '../../context/ToastContext';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { separationService } from '../../services/separationService';
@@ -10,6 +11,7 @@ import { separationService } from '../../services/separationService';
 export default function SeparationPage() {
   useDocumentTitle('Separation');
   const toast = useToast();
+  const scope = useUnitScope();
   const [rows, setRows] = useState(null);
   const [notifying, setNotifying] = useState(false);
 
@@ -34,8 +36,9 @@ export default function SeparationPage() {
     <div>
       <PageHeader title="Separation" icon="fa-solid fa-user-clock"
         subtitle="Approvers whose last working day is set (or past) and who still have documents pending with them."
-        actions={<LoadingButton loading={notifying} icon="fa-solid fa-paper-plane" onClick={notify} disabled={!rows?.length}>Notify now</LoadingButton>} />
+        actions={scope?.allUnits && <LoadingButton loading={notifying} icon="fa-solid fa-paper-plane" onClick={notify} disabled={!rows?.length}>Notify now</LoadingButton>} />
 
+      <UnitLimitNote scope={scope} />
       {rows === null ? <LoadingBlock rows={6} /> : rows.length === 0 ? (
         <div className="nfa-card p-4 text-center text-body-secondary">
           <i className="fa-regular fa-circle-check fa-2x mb-2 d-block" />No approver with a pending separation and open documents.

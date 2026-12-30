@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { reviewTextError } from '../utils/validators';
+import { notificationTarget } from '../routes/documentLinks';
 import {
   validateComposeNfa, validateCommercialNfa, editLockMessage, validateAttachment, validateCollaboration,
   validateVendorAddress, validateApprovalAction, validateProposalSearch, sanitizeNumber,
@@ -52,7 +54,7 @@ describe('workflow validators', () => {
   it('vendor address pincode', () => expect(validateVendorAddress({ vendor: 'a', address1: 'b', city: 'c', pincode: '12', documentNo: 'x' })).toMatch(/pincode/));
   it('return requires user and remarks', () => {
     expect(validateApprovalAction('Return', '', 1)).toMatch(/Remarks/);
-    expect(validateApprovalAction('Return', 'ok', '')).toMatch(/select the user/);
+    expect(validateApprovalAction('Return', 'Please check the cost', '')).toMatch(/select the user/);
     expect(validateApprovalAction('Approve', '', '')).toBe('');
   });
   it('proposal search min length', () => { expect(validateProposalSearch('abc', 10)).toMatch(/10/); expect(validateProposalSearch('', 10)).toBe(''); });
@@ -77,11 +79,11 @@ describe('mentuser – validateUserMaster', () => {
 
 describe('routing validators', () => {
   const h = { businessId: 1, ouId: 12, prgId: 210, docType: 101, budget: 1 };
-  it('header needs all 5 keys', () => { expect(validateRoutingHeader(h)).toBe(''); expect(validateRoutingHeader({ ...h, budget: '' })).toMatch(/budgeted/); });
+  it('header needs all 5 keys', () => { expect(validateRoutingHeader(h)).toBe(''); expect(validateRoutingHeader({ ...h, budget: '' })).toMatch(/plan/); });
   it('duplicate approver', () => expect(validateRoutingLevel({ approverId: 5, amount: '1' }, [{ approverId: 5 }])).toMatch(/Duplicate/));
-  it('remove needs only present e-mail', () => expect(validateRestructure({ activity: 4, presentEmail: 'a@b.com' })).toBe(''));
-  it('swap needs both e-mails', () => expect(validateRestructure({ activity: 1, presentEmail: 'a@b.com', otherEmail: '' })).toMatch(/new user/));
-  it('needs an activity and a present e-mail', () => { expect(validateRestructure({ presentEmail: 'a@b.com' })).toMatch(/action/); expect(validateRestructure({ activity: 1 })).toMatch(/present user/); });
+  it('remove needs only the present approver', () => expect(validateRestructure({ activity: 4, presentId: 5 })).toBe(''));
+  it('swap needs two different people', () => { expect(validateRestructure({ activity: 1, presentId: 5 })).toMatch(/new approver/); expect(validateRestructure({ activity: 1, presentId: 5, otherId: '5' })).toMatch(/same person/); });
+  it('needs an activity and a present approver', () => { expect(validateRestructure({ presentId: 5 })).toMatch(/activity/); expect(validateRestructure({ activity: 1 })).toMatch(/present approver/); });
 });
 
 describe('validateRoutingSearch', () => {
@@ -89,5 +91,21 @@ describe('validateRoutingSearch', () => {
     expect(validateRoutingSearch({ businessId: '', ouId: '' })).toMatch(/business/);
     expect(validateRoutingSearch({ businessId: '1', ouId: '' })).toMatch(/operating unit/);
     expect(validateRoutingSearch({ businessId: '1', ouId: '12' })).toBe('');
+    expect(validateRoutingSearch({ businessId: '', ouId: '' }, '68003')).toBe('');
+  });
+});
+
+describe('review text and links', () => {
+  it('accepts only proper review text', () => {
+    ['', 'ok', '..........', 'aaaa aaaaaa', '123 4567 890', 'Approvedddddd'].forEach((t) => expect(reviewTextError(t)).not.toBe(''));
+    ['Price is fine', 'कीमत ठीक है और सही'].forEach((t) => expect(reviewTextError(t)).toBe(''));
+  });
+  it('opens a notification on the right page', () => {
+    const n = { documentNo: 'NFA/1', questionId: 2, screen: 'custom' };
+    expect(notificationTarget({ ...n, target: 'APPROVAL' })).toBe('/approvals?doc=NFA%2F1');
+    expect(notificationTarget({ ...n, target: 'PEER' })).toBe('/peer-review?status=unanswered&focus=NFA%2F1%7C2');
+    expect(notificationTarget({ ...n, target: 'SME', raised: true })).toBe('/sme-review?doc=NFA%2F1&q=2&raised=1');
+    expect(notificationTarget({ ...n, target: 'EDIT' })).toBe('/nfa/custom?doc=NFA%2F1&mode=edit');
+    expect(notificationTarget({ ...n, target: 'VIEW', screen: 'packingBag' })).toBe('/commercial/packing-bag?doc=NFA%2F1&mode=view');
   });
 });

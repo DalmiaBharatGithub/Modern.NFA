@@ -10,6 +10,8 @@ export const appConfig = Object.freeze({
   orgName: env.VITE_ORG_NAME || '',
   envLabel: env.VITE_ENV_LABEL || '',
   appVersion: (typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : (env.VITE_APP_VERSION || '1.0.0')),
+  /** true in the Android app (npm run build:app): only NFA Approval, Peer Review and SME Review. */
+  mobileApp: env.VITE_APP_TARGET === 'android',
   useMockApi: bool(env.VITE_USE_MOCK_API, true),
   apiBaseUrl: env.VITE_API_BASE_URL || '/api',
   apiTimeoutMs: num(env.VITE_API_TIMEOUT_MS, 30000),
@@ -34,5 +36,5 @@ export const appConfig = Object.freeze({
   }),
 });
 
-/** SSO is "live" only when an Azure app registration is configured. */
+/** Azure app registration compiled into this build. When it is empty, the settings come from the API (/auth/sso/config). */
 export const isAzureConfigured = () => Boolean(appConfig.azure.clientId && appConfig.azure.tenantId);

@@ -10,10 +10,10 @@ const mock = appConfig.useMockApi;
 let counter = 500;
 
 export const nfaService = {
-  /** My NFA side list (docGrid). screen = legacy form id, e.g. 'F1311461518131' or 'packingBag'; nfaType 1 = CAPEX, 2 = OPEX on the General NFA screen. */
-  myDocuments: (screen, nfaType) => (mock
-    ? ok(db.documents.filter((x) => x.screen === screen && (!nfaType || x.nfaTypeCode === nfaType)))
-    : http.get(API.nfa.myDocuments, nfaType ? { screen, nfaType } : { screen })),
+  /** My NFA side list (docGrid). screen = legacy form id, e.g. 'F1311461518131' or 'packingBag'; nfaType 1 = CAPEX, 2 = OPEX on the General NFA screen; custom = Custom NFA only. */
+  myDocuments: (screen, nfaType, custom = false) => (mock
+    ? ok(db.documents.filter((x) => x.screen === screen && (custom ? db.isCustomType(x.docType) : (!nfaType || x.nfaTypeCode === nfaType) && !db.isCustomType(x.docType))))
+    : http.get(API.nfa.myDocuments, nfaType ? { screen, nfaType, custom } : { screen })),
 
   details: (documentNo) => {
     if (!mock) return http.get(API.nfa.details(documentNo));
@@ -49,8 +49,8 @@ export const nfaService = {
   },
 
   /** Returned NFA re-submission with reply text (reply_DIVCP -> rtnProcess_Approval). */
-  resubmit: (documentNo, replyText, payload) => {
-    if (!mock) return http.post(API.nfa.resubmit(documentNo), { replyText, ...payload });
+  resubmit: (documentNo, replyText, payload, resubmitToId = null) => {
+    if (!mock) return http.post(API.nfa.resubmit(documentNo), { replyText, resubmitToId, ...payload });
     const doc = db.documents.find((x) => x.documentNo === documentNo);
     if (doc) { doc.status = DOC_STATUS.UNDER_APPROVAL; doc.returnStatus = 0; }
     return ok({ documentNo, status: DOC_STATUS.UNDER_APPROVAL }, 600);
@@ -68,6 +68,12 @@ export const nfaService = {
   approvals: (documentNo) => (mock ? ok(documentNo ? db.approvalLevels(documentNo) : []) : http.get(API.nfa.approvals(documentNo))),
   clarifications: (documentNo) => (mock ? ok(documentNo ? db.clarifications : []) : http.get(API.nfa.clarifications(documentNo))),
 
+  /** Return Log: [{ id, cycle, action, by, byLevel, to, remark, initialApprover, skipped, date }], oldest first. */
+  returnLog: (documentNo) => (mock ? ok(documentNo ? db.returnLog : []) : http.get(API.nfa.returnLog(documentNo))),
+
+  /** Open returns: { returnedBy, question, steps: [{ approverId, name, level, returnedTo, remark, date, isDefault }] }. */
+  returnChain: (documentNo) => (mock ? ok(db.returnChain) : http.get(API.nfa.returnChain(documentNo))),
+
   /** Requirement 4 — advisory AI/heuristic validation of a clarification response before submit. */
   validateClarification: (documentNo, questionText, responseText) => (mock
     ? ok({ status: 'Partially Complete', category: 'Description Information', missing: ['A fuller explanation of the point raised'], suggestion: 'Add: A fuller explanation of the point raised.', explanation: 'Demo mode: heuristic preview only.', llmUsed: false }, 500)
@@ -84,7 +90,7 @@ export const nfaService = {
     : http.get(API.nfa.routing, params)),
 
   /** Release strategy ID (NR_CODE), max DoA amount (Lacs) and DoA flag for the creator + type + plan. */
-  routingInfo: (params) => (mock ? ok({ routingId: 1001, maxAmount: 10, isDoa: true }) : http.get(API.nfa.routingInfo, params)),
+  routingInfo: (params) => (mock ? ok({ routingId: 1001, maxAmount: 1000, isDoa: true }) : http.get(API.nfa.routingInfo, params)),
 
   customApproverCandidates: (params) => (mock ? ok(db.customApproverCandidates) : http.get(API.nfa.customApprovers, params)),
   saveCustomApprovers: (documentNo, approvers) => (mock ? ok(true, 400) : http.post(API.nfa.saveCustomApprovers(documentNo || 'new'), approvers)),

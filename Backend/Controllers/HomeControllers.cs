@@ -42,6 +42,15 @@ public sealed class DashboardController(IDashboardService dashboard) : BaseApiCo
     public async Task<IActionResult> PendingTasks(CancellationToken ct) => Envelope(await dashboard.PendingTasksAsync(CurrentUser, ct));
 }
 
+/// <summary>Version and environment of the API for the top bar. Signed-in users only, so that nobody else learns the version.</summary>
+[Route("api/version")]
+public sealed class VersionController(IHostEnvironment env) : BaseApiController
+{
+    [HttpGet]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
+    public IActionResult Get() => Envelope<object>(new { version = typeof(VersionController).Assembly.GetName().Version?.ToString(3) ?? string.Empty, environment = env.EnvironmentName });
+}
+
 /// <summary>Liveness / database readiness probe (anonymous; no details exposed).</summary>
 [Route("api/health")]
 public sealed class HealthController(IDbExecutor db) : BaseApiController

@@ -8,8 +8,11 @@ namespace NFA.Api.Services;
 /// <summary>Read queries shared by several services (legacy getDocument_Menudata, getSavedNFA, document status).</summary>
 public sealed class NfaQueries(IDbExecutor db)
 {
-    public async Task<IReadOnlyList<NfaListItemDto>> MyDocumentsAsync(long userId, int? nfaType, int? top, CancellationToken ct)
+    public async Task<IReadOnlyList<NfaListItemDto>> MyDocumentsAsync(long userId, int? nfaType, int? top, CancellationToken ct, string? scope = null, DbParams? scopeParams = null, bool? custom = null)
     {
+        // custom: true = Custom NFA documents only (CAPEX and OPEX), false = without them, null = no difference (dashboard, commercial).
+        var type = custom == true ? "AND ISNULL(B.NDT_CUSTOM_NFA,0) > 0 AND B.FK_NDM_CODE IN (1,2) "
+            : "AND (@T IS NULL OR B.FK_NDM_CODE = @T) " + (custom == false ? "AND ISNULL(B.NDT_CUSTOM_NFA,0) <= 0 " : string.Empty);
         var sql =
             $"SELECT {(top is > 0 ? $"TOP({top.Value})" : string.Empty)} A.NDM_CODE, A.NDM_DOCUMENT_NO, A.NDM_DOCUMENT_TYPE, B.NDT_DESC, A.NDM_PROPOSAL_TEXT, " +
             "A.NDM_PROPOSAL_COST, A.NDM_CR_DATE, A.NDM_DOC_YEAR, A.NDM_CR_LOGIN, " +
@@ -20,8 +23,8 @@ public sealed class NfaQueries(IDbExecutor db)
             "D.NDS_DESCRIPTION, (SELECT TOP(1) NAA_INITIATOR_TEXT FROM NFA_ACTION_APPROVERS E WHERE E.NAA_ACTIVE = 1 AND E.NAA_DOCUMENT_NO = A.NDM_DOCUMENT_NO ORDER BY E.NAA_CODE DESC) NAA_INITIATOR_TEXT " +
             "FROM NFA_DOCUMENT_TYPE B, NFA_DOCUMENT_STATUS D, NFA_DOCUMENT_MASTER A " +
             "WHERE A.NDM_DOCUMENT_TYPE = B.NDT_CODE AND D.NDS_CODE = ISNULL((SELECT MAX(C.NFA_ACTION_FLAG) FROM NFA_FOR_APPROVAL C WHERE C.NFA_DOCUMENT_NO = A.NDM_DOCUMENT_NO),0) " +
-            "AND A.NDM_USER_ID = @Uid AND (@T IS NULL OR B.FK_NDM_CODE = @T) ORDER BY A.NDM_CODE DESC";
-        return await db.QueryAsync(sql, MapListItem, new DbParams().Add("Uid", userId).Add("T", nfaType), ct: ct);
+            $"AND A.NDM_USER_ID = @Uid {type}" + (scope is null ? string.Empty : $"AND {scope} ") + "ORDER BY A.NDM_CODE DESC";
+        return await db.QueryAsync(sql, MapListItem, (scopeParams ?? new DbParams()).Add("Uid", userId).Add("T", nfaType), ct: ct);
     }
 
     public static NfaListItemDto MapListItem(DbDataReader r) => new(

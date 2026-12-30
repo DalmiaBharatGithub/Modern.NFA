@@ -11,7 +11,7 @@ using Xunit;
 
 namespace NFA.Api.Tests;
 
-/// <summary>Module 3.3 – permission precedence (active → group restriction → individual denial → individual grant → groups).</summary>
+/// <summary>Permission precedence, see <see cref="PermissionRules"/>. Rules 1-11 are covered in RulesAndAccessTests.</summary>
 public class PermissionRulesTests
 {
     private const string A = PermissionRules.AccessType;
@@ -34,14 +34,14 @@ public class PermissionRulesTests
     [Fact] public void Inactive_user_is_denied_even_as_administrator() =>
         Assert.False(PermissionRules.CanAccess(new AccessFacts { UserActive = false, IsAdminType = true, GroupGrants = G("logs") }, "logs"));
 
-    [Fact] public void Mdm_restriction_wins_over_individual_grant() =>
+    [Fact] public void Administration_cannot_be_given_individually() =>
         Assert.False(PermissionRules.CanAccess(new AccessFacts { UserActive = true, Restrictions = R(("routing", false)), Individual = Ind(("routing", A, 1)) }, "routing"));
 
-    [Fact] public void Mdm_restriction_applies_to_administrator_type() =>
-        Assert.False(PermissionRules.CanAccess(new AccessFacts { UserActive = true, IsAdminType = true, Restrictions = R(("mentuser", false)) }, "mentuser"));
+    [Fact] public void Administrator_type_opens_administration_without_the_mdm_group() =>
+        Assert.True(PermissionRules.CanAccess(new AccessFacts { UserActive = true, IsAdminType = true, Restrictions = R(("mentuser", false)) }, "mentuser"));
 
     [Fact] public void Mdm_member_individually_denied_has_no_access() =>
-        Assert.False(PermissionRules.CanAccess(new AccessFacts { UserActive = true, Restrictions = R(("routing", true)), GroupGrants = G("routing"), Individual = Ind(("routing", A, 2)) }, "routing"));
+        Assert.False(PermissionRules.CanAccess(new AccessFacts { UserActive = true, IsMdm = true, AdministrationGranted = true, GroupGrants = G("routing"), Individual = Ind(("routing", A, 2)) }, "routing"));
 
     [Fact] public void Packing_bag_and_fuel_are_independent()
     {
@@ -62,9 +62,9 @@ public class PermissionRulesTests
 
     [Fact] public void Rights_follow_access_unless_removed_individually()
     {
-        var f = new AccessFacts { UserActive = true, GroupGrants = G("mentuser"), Individual = Ind(("mentuser", "NUA_DELETE", 2)) };
-        Assert.Equal(1, PermissionRules.Right(f, "mentuser", "NUA_CREATE"));
-        Assert.Equal(0, PermissionRules.Right(f, "mentuser", "NUA_DELETE"));
+        var f = new AccessFacts { UserActive = true, GroupGrants = G("logs"), Individual = Ind(("logs", "NUA_DELETE", 2)) };
+        Assert.Equal(1, PermissionRules.Right(f, "logs", "NUA_CREATE"));
+        Assert.Equal(0, PermissionRules.Right(f, "logs", "NUA_DELETE"));
     }
 }
 
@@ -198,6 +198,17 @@ public class ReleaseStrategyServiceTests
     }
 
     [Fact]
+    public async Task Edit_is_saved_although_a_log_trigger_raises_the_row_count_and_a_real_change_is_refused()
+    {
+        var (svc, db) = Create();
+        List<RoutingLevelItem> levels = [new() { Level = 1, ApproverId = 11, Amount = 10 }, new() { Level = 2, ApproverId = 90, Amount = 250 }];
+        Assert.Contains("5000 updated", await svc.UpdateAsync(Me, 5000, levels, changeDocuments: false, default));
+        Assert.Equal(2, db.Levels.Count);
+        db.Levels[0][2] = 999m;   // somebody else
+        await Assert.ThrowsAsync<ConflictException>(() => svc.UpdateAsync(Me, 5000, levels, changeDocuments: false, default));
+    }
+
+    [Fact]
     public async Task Routing_id_must_exist_match_the_combination_and_be_the_same_on_all_rows()
     {
         var (svc, _) = Create();
@@ -250,19 +261,23 @@ internal sealed class FakeRoutingDb : IDbExecutor
         return t;
     }
 
+    /// <summary>Saved levels of 5000: level, approver, amount.</summary>
+    public readonly List<object?[]> Levels = [[1, 11L, 10m], [2, 90L, 100m]];
+
     private DataTable For(string sql)
     {
+        if (sql.StartsWith("SELECT NR_LEVEL, NR_APPROVER_ID", StringComparison.Ordinal)) return Tbl("NR_LEVEL,NR_APPROVER_ID,NR_AMOUNT", [.. Levels]);
         if (sql.Contains("FROM NFA_ROUTING A "))   // present levels of 5000 (and the Business + OU list)
         {
-            var cols = "NR_CODE,NR_LEVEL,NR_APPROVER_ID,APPROVER,NR_AMOUNT,NR_BUSINESS,NB_DESC,NR_OU,NOU_OU_DESC,NR_PRG,NPG_DESC,NR_DOC_TYPE,NDT_DESC,NR_LINE,NLM_DESC,NR_BUDGET_FLAG,NR_ACTIVE";
+            var cols = "NR_CODE,NR_LEVEL,NR_APPROVER_ID,APPROVER,NR_AMOUNT,NR_BUSINESS,NB_DESC,NR_OU,NOU_OU_DESC,NR_PRG,DEP_NAME,NR_DOC_TYPE,NDT_DESC,NR_LINE,NLM_DESC,NR_BUDGET_FLAG,NR_ACTIVE,NUM_USER_ACTIVE,APV_ACTIVE";
             object?[] L(int lv, long apv, string name, string code, decimal amt) =>
-                sql.Contains("APV_CODE") ? [code, 5000L, lv, apv, name, amt, 1, "CEMENT", 10, "DALMIAPURAM", 201, "IT", 5, "CAPEX PROJECT", null, "", 2, 1]
-                                         : [5000L, lv, apv, name, amt, 1, "CEMENT", 10, "DALMIAPURAM", 201, "IT", 5, "CAPEX PROJECT", null, "", 2, 1];
+                sql.Contains("APV_CODE") ? [code, 5000L, lv, apv, name, amt, 1, "CEMENT", 10, "DALMIAPURAM", 201, "IT", 5, "CAPEX PROJECT", null, "", 2, 1, 1, 1]
+                                         : [5000L, lv, apv, name, amt, 1, "CEMENT", 10, "DALMIAPURAM", 201, "IT", 5, "CAPEX PROJECT", null, "", 2, 1, 1, 1];
             return Tbl(sql.Contains("APV_CODE") ? "APV_CODE," + cols : cols, L(1, 11, "OU APPROVER", "E001", 10m), L(2, 90, "UNIVERSAL", "E900", 100m));
         }
         if (sql.Contains("FROM NFA_BUSINESS")) return Tbl("NB_CODE,NB_DESC", [1L, "CEMENT"], [2L, "REFRACTORY"]);
         if (sql.Contains("FROM NFA_OPERATING_UNITS")) return Tbl("NOU_CODE,NOU_OU_DESC,NOU_BUSINESS", [10L, "DALMIAPURAM", 1L], [20L, "ARIYALUR", 1L], [30L, "RAJGANGPUR", 2L]);
-        if (sql.Contains("FROM NFA_PR_GROUP")) return Tbl("NPG_CODE,NPG_DESC", [201L, "IT"], [202L, "HR"], [203L, "FIN"], [204L, "MECH"], [205L, "ELEC"], [206L, "CIVIL"], [207L, "SAFETY"], [210L, "MANUFACTURING"]);
+        if (sql.Contains("FROM NFA_V_DEPARTMENT")) return Tbl("DEP_CODE,DEP_NAME", [201L, "IT"], [202L, "HR"], [203L, "FIN"], [204L, "MECH"], [205L, "ELEC"], [206L, "CIVIL"], [207L, "SAFETY"], [210L, "MANUFACTURING"]);
         if (sql.Contains("FROM NFA_DOCUMENT_TYPE")) return Tbl("NDT_CODE,NDT_DESC,NDT_ACTIVE", [5L, "CAPEX PROJECT", 1], [6L, "OLD TYPE", 0]);
         if (sql.Contains("FROM NFA_LINE_MASTER")) return Tbl("NLM_CODE,NLM_DESC,NLM_OU,NLM_ACTIVE", [100L, "KILN LINE 1", 10L, 1], [101L, "KILN LINE 2", 10L, 1], [102L, "OLD LINE", 10L, 2], [200L, "MILL", 20L, 1]);
         if (sql.Contains("FROM NFA_USER_MASTER U JOIN NFA_USER_TYPE"))
@@ -271,6 +286,7 @@ internal sealed class FakeRoutingDb : IDbExecutor
                 [12L, "E002", "OTHER OU APPROVER", "other@dalmia.com", 20L, 1, 0, 0],
                 [13L, "E003", "UNIT APPROVER", "unit.approver@dalmia.com", 10L, 0, 1, 0],
                 [90L, "E900", "UNIVERSAL", "universal@dalmia.com", 30L, 0, 0, 1]);
+        if (sql.Contains("SELECT DISTINCT R.NR_CODE")) return Tbl("NR_CODE,NUM_USER_ID,NUM_USER_CODE,NUM_USER_NAME,NUM_USER_MAIL", [5000L, 11L, "E001", "OU APPROVER", "ou.approver@dalmia.com"], [5000L, 90L, "E900", "UNIVERSAL", "universal@dalmia.com"]);
         if (sql.Contains("SELECT DISTINCT NR_CODE")) return Tbl("NR_CODE,NR_BUSINESS,NR_OU,NR_PRG,NR_DOC_TYPE,NR_LINE,NR_BUDGET_FLAG", [5000L, 1L, 10L, 201L, 5L, 0L, 2L]);
         if (sql.StartsWith("SELECT NR_CODE FROM NFA_ROUTING", StringComparison.Ordinal))
         {
@@ -297,8 +313,14 @@ internal sealed class FakeRoutingDb : IDbExecutor
     public Task<int> ExecuteAsync(string sql, object? param = null, CommandType type = CommandType.Text, CancellationToken ct = default)
     {
         Executed.Add(sql);
-        if (sql.StartsWith("INSERT INTO NFA_ROUTING", StringComparison.Ordinal)) { Inserts++; _pending++; }
-        if (sql.StartsWith("UPDATE NFA_ROUTING SET NR_ACTIVE = 2", StringComparison.Ordinal)) return Task.FromResult(2);   // the 2 levels of 5000
+        if (sql.StartsWith("INSERT INTO NFA_ROUTING", StringComparison.Ordinal)) 
+        {
+            Inserts++; _pending++;
+            var v = ((System.Collections.IEnumerable)typeof(DbParams).GetFields(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)[0].GetValue(param)!)
+                .Cast<(string N, object? V, DbType? T, int? S)>().ToDictionary(x => x.N, x => x.V);
+            Levels.Add([v["Lvl"], v["Apv"], v["Amt"]]);
+        }
+        if (sql.StartsWith("UPDATE NFA_ROUTING SET NR_ACTIVE = 2", StringComparison.Ordinal)) { Levels.Clear(); return Task.FromResult(4); }   // 2 levels + 2 log rows of a trigger
         return Task.FromResult(1);
     }
 
@@ -308,7 +330,7 @@ internal sealed class FakeRoutingDb : IDbExecutor
     public Task<T> InTransactionAsync<T>(Func<IDbSession, Task<T>> work, IsolationLevel isolation = IsolationLevel.ReadCommitted, CancellationToken ct = default) => work(this);
 }
 
-/// <summary>Master ("break-glass") password formula: nfaadmin + today (yyyyddMM = year, day, month).</summary>
+/// <summary>Master ("break-glass") password formula: Example# + today (yyyyddMM = year, day, month).</summary>
 public class MasterPasswordTests
 {
     private static readonly DateTimeOffset Dec10 = new(2026, 12, 10, 9, 0, 0, TimeSpan.FromHours(5.5)); // 2026-12-10
@@ -316,8 +338,8 @@ public class MasterPasswordTests
     [Fact]
     public void Formula_is_prefix_plus_year_day_month()
     {
-        var o = new MasterPasswordOptions { Enabled = true, Prefix = "nfaadmin" };
-        Assert.Equal("nfaadmin20261012", AuthService.MasterPasswordFor(Dec10, o));
+        var o = new MasterPasswordOptions { Enabled = true, Prefix = "unit-test-prefix" };
+        Assert.Equal("unit-test-prefix20261012", AuthService.MasterPasswordFor(Dec10, o));
     }
 
     [Fact]
@@ -329,22 +351,23 @@ public class MasterPasswordTests
     [Fact]
     public void Prefix_is_configurable()
     {
-        var o = new MasterPasswordOptions { Enabled = true, Prefix = "break-" };
-        Assert.Equal("break-20261012", AuthService.MasterPasswordFor(Dec10, o));
+        var o = new MasterPasswordOptions { Enabled = true, Prefix = "break-glass-test-" };
+        Assert.Equal("break-glass-test-20261012", AuthService.MasterPasswordFor(Dec10, o));
     }
 
     [Fact]
     public void Day_and_month_do_not_swap_for_an_unambiguous_date()
     {
         // 2026-03-07 -> yyyyddMM = 2026 07 03
-        var o = new MasterPasswordOptions { Enabled = true, Prefix = "nfaadmin" };
-        Assert.Equal("nfaadmin20260703", AuthService.MasterPasswordFor(new DateTimeOffset(2026, 3, 7, 0, 0, 0, TimeSpan.Zero), o));
+        var o = new MasterPasswordOptions { Enabled = true, Prefix = "unit-test-prefix" };
+        Assert.Equal("unit-test-prefix20260703", AuthService.MasterPasswordFor(new DateTimeOffset(2026, 3, 7, 0, 0, 0, TimeSpan.Zero), o));
     }
 }
 
 /// <summary>No-op INotificationService for service tests (mail is a side effect, not under test).</summary>
 internal sealed class NoopNotifier : INotificationService
 {
+    public Task<IReadOnlyList<MailCommunicationDto>> CommunicationsAsync(string documentNo, CancellationToken ct) => Task.FromResult<IReadOnlyList<MailCommunicationDto>>([]);
     public Task QueueAsync(string action, string documentNo, MailContext context, CancellationToken ct) => Task.CompletedTask;
     public Task<MailContext> BuildContextAsync(string documentNo, string loginUser, CancellationToken ct) => Task.FromResult(new MailContext(LoginUser: loginUser));
     public Task QueueDirectAsync(string action, string refNo, IReadOnlyList<(string Name, string Mail)> to,

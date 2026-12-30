@@ -29,15 +29,13 @@ public sealed class OracleEmployeeService(HttpClient http, IOptions<OracleReport
 
     private async Task<string> FetchReportBase64Async(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(_opt.Url) || string.IsNullOrWhiteSpace(_opt.UserName) || string.IsNullOrWhiteSpace(_opt.Password) || string.IsNullOrWhiteSpace(_opt.ReportPath))
+        if (!Configured)
         {
             logger.LogError("OracleReport settings (Url, UserName, Password, ReportPath) are not configured.");
             throw new ServiceUnavailableException("The employee data source is not configured. Please contact the administrator.");
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, _opt.Url) { Content = new StringContent(BuildEnvelope(), Encoding.UTF8, "text/plain") };
-        request.Headers.TryAddWithoutValidation("SOAPAction", "runDataModel");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{_opt.UserName}:{_opt.Password}")));
+        using var request = NewRequest();
 
         string body;
         try
@@ -64,18 +62,49 @@ public sealed class OracleEmployeeService(HttpClient http, IOptions<OracleReport
         return OracleReportParser.ExtractReportBytes(body);
     }
 
-    private string BuildEnvelope() => $"""
+    private bool Configured => !(string.IsNullOrWhiteSpace(_opt.Url) || string.IsNullOrWhiteSpace(_opt.UserName) || string.IsNullOrWhiteSpace(_opt.Password) || string.IsNullOrWhiteSpace(_opt.ReportPath));
+
+    private HttpRequestMessage NewRequest()
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, _opt.Url) { Content = new StringContent(BuildEnvelope(_opt.UserName, _opt.Password, _opt.ReportPath), Encoding.UTF8, "text/plain") };
+        request.Headers.TryAddWithoutValidation("SOAPAction", "runDataModel");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes($"{_opt.UserName}:{_opt.Password}")));
+        return request;
+    }
+
+    public (string Address, string Request) Describe() => !Configured ? (string.Empty, string.Empty)
+        : (_opt.Url, $"POST {_opt.Url}\nContent-Type: text/plain; charset=utf-8\nSOAPAction: runDataModel\nAuthorization: Basic ***\n\n{BuildEnvelope("***", "***", _opt.ReportPath)}");
+
+    public async Task<(bool Ok, string Response, IReadOnlyList<OracleEmployeeDto> Employees)> TestAsync(CancellationToken ct)
+    {
+        const int shown = 1500;
+        using var request = NewRequest();
+        using var response = await http.SendAsync(request, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        // An error page can repeat what was sent.
+        var visible = body.Length > shown ? $"{body[..shown]}\n… ({body.Length:N0} characters in total)" : body;
+        foreach (var secret in new[] { _opt.Password, _opt.UserName, request.Headers.Authorization!.Parameter! }) visible = visible.Replace(secret, "***");
+        var head = $"HTTP/{response.Version} {(int)response.StatusCode} {response.ReasonPhrase}\nContent-Type: {response.Content.Headers.ContentType}\n\n";
+        if (!response.IsSuccessStatusCode) return (false, head + visible, []);
+        // The report itself is shown as rows; its base64 text would contain all personal data.
+        visible = System.Text.RegularExpressions.Regex.Replace(body, "(<(?:[A-Za-z0-9]+:)?reportBytes[^>]*>)([^<]*)", m => $"{m.Groups[1].Value}… base64, {m.Groups[2].Length:N0} characters …");
+        if (visible.Length > shown) visible = visible[..shown] + "\n…";
+        try { return (true, head + visible, OracleReportParser.ParseEmployees(OracleReportParser.DecodeReport(OracleReportParser.ExtractReportBytes(body)))); }
+        catch (ServiceUnavailableException ex) { return (false, $"{head}{visible}\n\n{ex.Message}", []); }
+    }
+
+    private static string BuildEnvelope(string user, string password, string reportPath) => $"""
         <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:v2="http://xmlns.oracle.com/oxp/service/v2">
           <soapenv:Header/>
           <soapenv:Body>
             <v2:runDataModel>
               <v2:reportRequest>
                 <v2:parameterNameValues/>
-                <v2:reportAbsolutePath>{SecurityElement.Escape(_opt.ReportPath)}</v2:reportAbsolutePath>
+                <v2:reportAbsolutePath>{SecurityElement.Escape(reportPath)}</v2:reportAbsolutePath>
                 <v2:sizeOfDataChunkDownload>-1</v2:sizeOfDataChunkDownload>
               </v2:reportRequest>
-              <v2:userID>{SecurityElement.Escape(_opt.UserName)}</v2:userID>
-              <v2:password>{SecurityElement.Escape(_opt.Password)}</v2:password>
+              <v2:userID>{SecurityElement.Escape(user)}</v2:userID>
+              <v2:password>{SecurityElement.Escape(password)}</v2:password>
             </v2:runDataModel>
           </soapenv:Body>
         </soapenv:Envelope>

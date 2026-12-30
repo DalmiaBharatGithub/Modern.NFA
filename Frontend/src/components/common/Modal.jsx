@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
-/** React-controlled Bootstrap 5 modal (no jQuery). Esc closes; focus moves into the dialog. */
-export default function Modal({ show, onClose, title, children, footer, size, scrollable = true, staticBackdrop = false, fullscreenSm = true, icon }) {
+/** tall: uses the height of the page. React-controlled Bootstrap 5 modal (no jQuery). Esc closes; focus moves into the dialog. */
+export default function Modal({ show, onClose, title, children, footer, size, scrollable = true, staticBackdrop = false, fullscreenSm = true, icon, tall = false }) {
   const ref = useRef(null);
   // Keep the latest callbacks in refs so the open/focus effect does NOT depend on them.
   // Previously `onClose` (an inline arrow passed by every caller) was in the deps, so each keystroke
@@ -22,7 +22,7 @@ export default function Modal({ show, onClose, title, children, footer, size, sc
   }, [show]);
 
   if (!show) return null;
-  const dialogCls = ['modal-dialog', 'modal-dialog-centered', scrollable && 'modal-dialog-scrollable', size && `modal-${size}`, fullscreenSm && 'modal-fullscreen-sm-down'].filter(Boolean).join(' ');
+  const dialogCls = ['modal-dialog', 'modal-dialog-centered', scrollable && 'modal-dialog-scrollable', size && `modal-${size}`, tall && 'nfa-modal-tall', fullscreenSm && 'modal-fullscreen-sm-down'].filter(Boolean).join(' ');
   return createPortal(
     <>
       <div className="modal fade show d-block nfa-modal" tabIndex={-1} role="dialog" aria-modal="true"

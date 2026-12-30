@@ -1,62 +1,61 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Modal from '../../../components/common/Modal';
-import LoadingButton from '../../../components/common/LoadingButton';
+import FormField from '../../../components/common/FormField';
 import { useToast } from '../../../context/ToastContext';
-import { routingService } from '../../../services/routingService';
+import { sanitizeNumber } from '../../../utils/validators';
+
+const KINDS = ['OU approver', 'Unit approver', 'Universal approver'];
 
 /**
- * Change / add approver by e-mail (Release Strategy Edit Levels).
- * The e-mail must belong to an eligible approver of this OU and must not already be in the strategy.
- * title says whether we are changing a level's approver or adding a new level, and at which position.
+ * Add / change an approver of a release strategy: a list of the OU approvers, the unit approvers of the OU and all universal approvers.
+ * Approvers that are in the strategy already are not offered. askDoa: the document type has DoA, so the limit is asked; empty = 0.
  */
-export default function ApproverPickModal({ show, ouId, excludeIds = [], title = 'Select approver', onPick, onClose }) {
+export default function ApproverPickModal({ show, approvers = [], excludeIds = [], title = 'Select approver', askDoa = false, amount = '', onPick, onClose }) {
   const toast = useToast();
-  const [email, setEmail] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [found, setFound] = useState(null);
+  const [text, setText] = useState('');
+  const [picked, setPicked] = useState('');
+  const [doa, setDoa] = useState('');
+  useEffect(() => { if (show) { setText(''); setPicked(''); setDoa(Number(amount) ? String(amount) : ''); } }, [show, amount]);
 
-  useEffect(() => { if (show) { setEmail(''); setFound(null); setBusy(false); } }, [show]);
+  const exclude = excludeIds.map(String).join(',');
+  const shown = useMemo(() => {
+    const out = new Set(exclude.split(','));
+    const words = text.trim().toLowerCase();
+    return approvers.filter((a) => !out.has(String(a.value)) && (!words || `${a.label} ${a.email || ''}`.toLowerCase().includes(words)));
+  }, [approvers, exclude, text]);
 
-  const exclude = new Set((excludeIds || []).map((x) => String(x)));
-
-  const validate = async () => {
-    const mail = email.trim();
-    if (!mail) { toast.warning('Please enter the approver e-mail address.'); return; }
-    setBusy(true); setFound(null);
-    try {
-      const a = await routingService.resolveApproverByEmail(Number(ouId), mail);
-      if (exclude.has(String(a.value))) { toast.warning(`${a.name} is already an approver in this release strategy.`); return; }
-      setFound(a);
-    } catch (e) { toast.error(e?.message || e || 'This e-mail is not an approver of this operating unit.'); }
-    finally { setBusy(false); }
+  const save = () => {
+    const a = shown.find((x) => String(x.value) === picked);
+    if (!a) { toast.warning('Please select an approver from the list.'); return; }
+    onPick({ value: a.value, label: a.label, name: a.name, code: a.code, approverActive: true, amount: askDoa ? Number(doa || 0) : undefined });
   };
-
-  const use = () => { if (found) { onPick({ value: found.value, label: found.label, name: found.name, code: found.code, approverActive: true }); } };
 
   return (
     <Modal show={show} onClose={onClose} size="lg" icon="fa-solid fa-user-check" title={title}
       footer={<>
         <button className="btn btn-light" onClick={onClose}>Cancel</button>
-        {!found
-          ? <LoadingButton loading={busy} icon="fa-solid fa-magnifying-glass" onClick={validate}>Validate e-mail</LoadingButton>
-          : <LoadingButton icon="fa-solid fa-check" onClick={use}>Use this approver</LoadingButton>}
+        <button className="btn btn-primary" onClick={save}><i className="fa-solid fa-check me-1" />Save</button>
       </>}>
-      <p className="text-body-secondary small mb-2">
-        Enter the approver's e-mail address. The user must be an approver of this operating unit and must not already be in the list.
-      </p>
-      <div className="input-group">
-        <span className="input-group-text"><i className="fa-regular fa-envelope" /></span>
-        <input type="email" className="form-control" placeholder="approver@dalmiabharat.com" value={email} autoFocus
-          onChange={(e) => { setEmail(e.target.value); setFound(null); }}
-          onKeyDown={(e) => { if (e.key === 'Enter') validate(); }} />
-      </div>
-      {found && (
-        <div className="alert alert-success mt-3 mb-0 d-flex align-items-center gap-2">
-          <i className="fa-solid fa-circle-check" />
-          <div><strong>{found.name}</strong> ({found.code}) · {found.kind}<br />
-            <span className="small text-body-secondary">{found.email}</span></div>
-        </div>
+      <FormField label="Find" htmlFor="ap-find" help="Name, code or e-mail">
+        <input id="ap-find" className="form-control" autoFocus autoComplete="off" value={text} onChange={(e) => { setText(e.target.value); setPicked(''); }} />
+      </FormField>
+      <FormField label={`Approver (${shown.length})`} required htmlFor="ap-list" help="OU approvers, unit approvers of the OU and universal approvers">
+        <select id="ap-list" className="form-select" size={10} value={picked} onChange={(e) => setPicked(e.target.value)} onDoubleClick={save}>
+          {/* Without this the browser marks the first person, and a click on that person changes nothing. */}
+          <option value="" hidden />
+          {KINDS.map((k) => {
+            const rows = shown.filter((a) => (a.kind || 'OU approver') === k);
+            return rows.length ? <optgroup key={k} label={`${k}s`}>{rows.map((a) => <option key={a.value} value={String(a.value)}>{`${a.label.split(' · ')[0]}${a.email ? ` – ${a.email}` : ''}`}</option>)}</optgroup> : null;
+          })}
+        </select>
+      </FormField>
+      {shown.length === 0 && <p className="small text-body-secondary">No approver found. An approver needs an approver user type in this OU, or the unit or universal approver flag, and must not be in the strategy already.</p>}
+      {askDoa && (
+        <FormField label="DoA Limit (Rs. Lacs)" htmlFor="ap-doa" help="This document type has DoA. Empty = 0.">
+          <input id="ap-doa" className="form-control" inputMode="decimal" autoComplete="off" placeholder="0" value={doa} onChange={(e) => setDoa(sanitizeNumber(e.target.value))} />
+        </FormField>
       )}
+      <p className="small text-body-secondary mb-0"><i className="fa-solid fa-circle-info me-1" />The approver is put into the list. Use Save at the top of the page to store the release strategy.</p>
     </Modal>
   );
 }

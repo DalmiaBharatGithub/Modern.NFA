@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using NFA.Api.Data;
 using NFA.Api.Interfaces;
 using NFA.Api.Models;
+using NFA.Api.Services.Scheduler;
 
 namespace NFA.Api.Services;
 
@@ -89,8 +90,10 @@ public sealed class NotificationService(IDbExecutor db, IOptions<NotificationOpt
 
     private string FillTokens(string template, string recipient, IReadOnlyDictionary<string, string> tokens)
     {
-        var body = template.Replace("{Recipient}", recipient).Replace("#Receipent#", recipient).Replace("{URL}", app.Value.SiteAddress);
-        foreach (var kv in tokens) body = body.Replace("{" + kv.Key + "}", kv.Value ?? string.Empty);
+        var name = System.Net.WebUtility.HtmlEncode(recipient);
+        var body = template.Replace("{Recipient}", name).Replace("#Receipent#", name).Replace("{URL}", app.Value.SiteAddress);
+        // PendingList is a list built by SeparationService (its items are encoded there); every other value is text.
+        foreach (var kv in tokens) body = body.Replace("{" + kv.Key + "}", kv.Key == "PendingList" ? kv.Value : System.Net.WebUtility.HtmlEncode(kv.Value ?? string.Empty));
         return body;
     }
 
@@ -123,12 +126,15 @@ public sealed class NotificationService(IDbExecutor db, IOptions<NotificationOpt
             .Add("NCM_MAIL_TOCCBCC", toCc).Add("NCM_MAIL_SUBJECT", subject).Add("NCM_MAIL_BODY", body, DbType.AnsiString, -1)
             .Add("NCM_SENT_FLAG", 0).Add("NCM_MEDIA", "Office365"), CommandType.StoredProcedure, ct);
 
+    /// <summary>The template is HTML written by an administrator; every value put into it is text from users and is encoded.</summary>
     private string Fill(string template, string receipent, string nfa, MailContext c) => template
-        .Replace("#Receipent#", receipent).Replace("#NFA#", nfa).Replace("#Proposal_Text#", c.ProposalText)
-        .Replace("#Date#", c.NfaDate).Replace("#Status#", c.Status).Replace("#Creator#", Camel(c.Creator))
-        .Replace("#All_Previous_Approver#", c.PreviousApprovers).Replace("#APRDate#", c.ApproveDate)
-        .Replace("#Comments#", c.UserComments).Replace("#RRReply#", c.ReturnReply).Replace("#Peer_Comments#", c.PeerComments)
-        .Replace("#Returned_User#", c.LoginUser).Replace("#Peer_User#", c.LoginUser).Replace("#URL#", app.Value.SiteAddress);
+        .Replace("#Receipent#", E(receipent)).Replace("#NFA#", E(nfa)).Replace("#Proposal_Text#", E(c.ProposalText))
+        .Replace("#Date#", E(c.NfaDate)).Replace("#Status#", E(c.Status)).Replace("#Creator#", E(Camel(c.Creator)))
+        .Replace("#All_Previous_Approver#", E(c.PreviousApprovers)).Replace("#APRDate#", E(c.ApproveDate))
+        .Replace("#Comments#", E(c.UserComments)).Replace("#RRReply#", E(c.ReturnReply)).Replace("#Peer_Comments#", E(c.PeerComments))
+        .Replace("#Returned_User#", E(c.LoginUser)).Replace("#Peer_User#", E(c.LoginUser)).Replace("#URL#", app.Value.SiteAddress);
+
+    public static string E(string? value) => PlainText.ToHtml(value);
 
     private static string Camel(string s) =>
         string.Join(' ', s.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(w => w.Length > 1 ? char.ToUpperInvariant(w[0]) + w[1..].ToLowerInvariant() : w.ToUpperInvariant()));
@@ -145,44 +151,49 @@ public sealed class NotificationService(IDbExecutor db, IOptions<NotificationOpt
 
 /// <summary>
 /// Sends queued NFA_COMMUNICATION rows over SMTP (replaces eMail.process_email_O365) and sets NCM_SENT_FLAG = 1.
-/// Disabled unless Notifications:Enabled and Notifications:DispatchEnabled are both true (an existing mail job may already do this).
+/// Started by the built-in job "Mail Dispatch" of the scheduler. Notifications:DispatchEnabled is only the first setting of that job.
 /// </summary>
-public sealed class MailDispatchService(IServiceScopeFactory scopes, IOptions<NotificationOptions> options, ILogger<MailDispatchService> logger) : BackgroundService
+public sealed class MailDispatcher(IDbExecutor db, IOptions<NotificationOptions> options, ILogger<MailDispatcher> logger)
 {
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    // Also shown on the Scheduler screen.
+    internal const string WaitingSql =
+        "SELECT TOP(200) NCM_CODE, NCM_DOCUMENT_NO, NCM_RECIPIENT_MAIL, NCM_MAIL_TOCCBCC, NCM_MAIL_SUBJECT, NCM_MAIL_BODY FROM NFA_COMMUNICATION WHERE NCM_SENT_FLAG = 0 ORDER BY NCM_CODE";
+    internal static string SentSql(string codes) => $"UPDATE NFA_COMMUNICATION SET NCM_SENT_FLAG = 1 WHERE NCM_CODE IN ({codes})";
+
+    /// <summary>A line break in a mail header would start a new header.</summary>
+    public static string OneLine(string s) => s.Replace('\r', ' ').Replace('\n', ' ');
+
+    /// <summary>Recipients of a mail. In DEV / QA only the configured test addresses; the real recipients are ignored.</summary>
+    internal static void Address(MailMessage msg, NotificationOptions o, IEnumerable<string> to)
     {
-        var opt = options.Value;
-        if (!opt.Enabled || !opt.DispatchEnabled || string.IsNullOrWhiteSpace(opt.SmtpHost)) return;
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(Math.Max(15, opt.DispatchIntervalSeconds)));
-        do
-        {
-            try { await DispatchAsync(opt, stoppingToken); }
-            catch (OperationCanceledException) { break; }
-            catch (Exception ex) { logger.LogError(ex, "Mail dispatch cycle failed"); }
-        } while (await timer.WaitForNextTickAsync(stoppingToken));
+        static void Add(MailAddressCollection list, IEnumerable<string> addresses) { foreach (var a in addresses) if (MailAddress.TryCreate(a.Trim(), out var ad)) list.Add(ad); }
+        Add(msg.To, o.RecipientOverride.IsDummy ? o.RecipientOverride.To : to);
+        if (o.RecipientOverride.IsDummy) Add(msg.CC, o.RecipientOverride.Cc);
     }
 
-    private async Task DispatchAsync(NotificationOptions opt, CancellationToken ct)
+    /// <returns>Result text for the scheduler.</returns>
+    public async Task<string> DispatchAsync(CancellationToken ct)
     {
-        using var scope = scopes.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<IDbExecutor>();
+        var opt = options.Value;
+        if (!opt.Enabled) return "Mails are switched off (Notifications:Enabled).";
+        if (string.IsNullOrWhiteSpace(opt.SmtpHost)) throw new BusinessRuleException("No mail server is set (Notifications:SmtpHost).");
+        JobProgress.Step(SchedulerTasks.ReadMails);
         var rows = await db.QueryAsync(
-            "SELECT TOP(200) NCM_CODE, NCM_DOCUMENT_NO, NCM_RECIPIENT_MAIL, NCM_MAIL_TOCCBCC, NCM_MAIL_SUBJECT, NCM_MAIL_BODY FROM NFA_COMMUNICATION WHERE NCM_SENT_FLAG = 0 ORDER BY NCM_CODE",
+            WaitingSql,
             r => (Code: r.Long("NCM_CODE"), Doc: r.Str("NCM_DOCUMENT_NO"), Mail: r.Str("NCM_RECIPIENT_MAIL"), Kind: r.Str("NCM_MAIL_TOCCBCC"),
                   Subject: r.Str("NCM_MAIL_SUBJECT"), Body: r.Text("NCM_MAIL_BODY")), ct: ct);
-        if (rows.Count == 0) return;
+        if (rows.Count == 0) return SchedulerTasks.NothingToSend;
+        JobProgress.Step(SchedulerTasks.SendMails);
+        int sent = 0, handled = 0;
 
         var ovr = opt.RecipientOverride;
         using var smtp = new SmtpClient(opt.SmtpHost, opt.SmtpPort) { EnableSsl = opt.EnableSsl };
         foreach (var group in rows.GroupBy(r => (r.Doc, r.Subject, r.Body)))
         {
-            using var msg = new MailMessage { From = new MailAddress(opt.FromAddress, opt.FromName), Subject = group.Key.Subject, Body = group.Key.Body, IsBodyHtml = true };
-            if (ovr.IsDummy)
-            {
-                // DEV / QA: ignore the real recipients and send only to the configured dummy inbox.
-                foreach (var a in ovr.To) if (MailAddress.TryCreate(a.Trim(), out var ad)) msg.To.Add(ad);
-                foreach (var a in ovr.Cc) if (MailAddress.TryCreate(a.Trim(), out var ad)) msg.CC.Add(ad);
-            }
+            JobProgress.Count(handled, rows.Count);
+            handled += group.Count();
+            using var msg = new MailMessage { From = new MailAddress(opt.FromAddress, opt.FromName), Subject = OneLine(group.Key.Subject), Body = group.Key.Body, IsBodyHtml = true };
+            if (ovr.IsDummy) Address(msg, opt, []);
             else
             {
                 foreach (var r in group)
@@ -193,17 +204,21 @@ public sealed class MailDispatchService(IServiceScopeFactory scopes, IOptions<No
             }
             if (msg.To.Count == 0 && msg.CC.Count == 0)
             {
+                JobProgress.Problem(group.Key.Doc, $"Not sent, no valid recipient address: {string.Join("; ", group.Select(g => g.Mail))}");
                 // Dummy mode with no inbox configured, or no valid addresses — mark done so the row is not retried forever.
                 var pSkip = new DbParams();
                 var idsSkip = pSkip.AddList("Id", group.Select(g => g.Code));
-                await db.ExecuteAsync($"UPDATE NFA_COMMUNICATION SET NCM_SENT_FLAG = 1 WHERE NCM_CODE IN ({idsSkip})", pSkip, ct: ct);
+                await db.ExecuteAsync(SentSql(idsSkip), pSkip, ct: ct);
                 continue;
             }
-            await smtp.SendMailAsync(msg, ct);
+            try { await smtp.SendMailAsync(msg, ct); }
+            catch (SmtpException ex) { JobProgress.Problem(group.Key.Doc, $"The mail could not be sent: {ex.Message}"); throw; }
             var p = new DbParams();
             var ids = p.AddList("Id", group.Select(g => g.Code));
-            await db.ExecuteAsync($"UPDATE NFA_COMMUNICATION SET NCM_SENT_FLAG = 1 WHERE NCM_CODE IN ({ids})", p, ct: ct);
+            await db.ExecuteAsync(SentSql(ids), p, ct: ct);
             logger.LogInformation("Mail for {Doc} sent to {Count} recipient(s)", group.Key.Doc, msg.To.Count + msg.CC.Count);
+            sent++;
         }
+        return $"{sent} mail(s) sent.";
     }
 }

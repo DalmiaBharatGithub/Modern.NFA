@@ -15,7 +15,7 @@ namespace NFA.Api.Services;
 /// Database changes of each action run in one transaction; mails are queued after commit.
 /// </summary>
 public sealed class ApprovalService(
-    IDbExecutor db, NfaQueries queries, INotificationService mail, IPushNotificationService push, IOptions<ApplicationOptions> app, ILogger<ApprovalService> logger) : IApprovalService
+    IDbExecutor db, NfaQueries queries, IUserDirectory directory, INotificationService mail, IPushNotificationService push, IOptions<ApplicationOptions> app, ILogger<ApprovalService> logger) : IApprovalService
 {
     private static readonly string[] VendorFields = ["txtVendor", "txtVendAddress1", "txtVendAddress2", "txtVendCity", "txtVendDist", "txtVendState", "txtVendPin", "txtMail", "txtMobile"];
 
@@ -23,9 +23,9 @@ public sealed class ApprovalService(
     {
         var bucket = (q.Bucket ?? "PENDING").Trim().ToUpperInvariant();
         if (bucket is not ("PENDING" or "APPROVED" or "REJECTED" or "RETURNED" or "SEARCH")) throw new BadRequestException("Unknown approval bucket.");
-        var top = bucket == "PENDING" ? string.Empty : bucket == "SEARCH" ? "TOP(100)" : "TOP(50)";
+        var top = bucket == "PENDING" ? string.Empty : "TOP(500)";   // shown 10 per page
         var opt = app.Value;
-        var p = new DbParams().Add("Uid", user.UserId).Add("TsmType", opt.TsmUserTypeId).Add("TsmDoc", opt.TsmDocumentTypeId);
+        var p = new DbParams().Add("Uid", user.UserId).Add("TsmType", opt.TsmUserTypeId).Add("TsmDoc", opt.TsmDocumentTypeId).Add("QtyField", opt.QuantityField);
 
         var where = new List<string>();
         if (!string.IsNullOrWhiteSpace(q.DocumentNo))
@@ -45,30 +45,33 @@ public sealed class ApprovalService(
         var sql =
             "SELECT * FROM (SELECT DISTINCT B.NFA_ID, A.NDM_DOCUMENT_NO, D.NDT_CODE, D.NDT_DESC, A.NDM_PROPOSAL_TEXT, A.NDM_DOC_YEAR, A.NDM_PROPOSAL_COST, " +
             "A.NDM_CR_LOGIN, A.NDM_CR_DATE, B.NFA_RECEIVE_DATE, B.NFA_ACTION_FLAG, B.NFA_CHANGE_MODE, A.NDM_INITIALS, C.NB_DESC, A.NDM_BUSINESS, " +
-            "ISNULL(E.NUM_HR_REPRESENTATION,0) NUM_HR_REPRESENTATION, ISNULL(E.NUM_SME_INITIATOR,0) NUM_SME_INITIATOR, E.NUM_USER_TYPE, " +
-            "ISNULL((SELECT TOP(1) NDT_FIELD_VALUE FROM NFA_DOCUMENT_TRN B1 WHERE B1.NDT_DOCUMENT_NUMBER = A.NDM_DOCUMENT_NO AND B1.NDT_FIELD = 'selectedOU'), CAST(C.NOU_CODE AS VARCHAR(20))) DOCOU, " +
-            "ISNULL((SELECT TOP(1) NDT_FIELD_VALUE FROM NFA_DOCUMENT_TRN B1 WHERE B1.NDT_DOCUMENT_NUMBER = A.NDM_DOCUMENT_NO AND B1.NDT_FIELD = 'selectedPRG'), CAST(C.NPG_CODE AS VARCHAR(20))) DOCPR, " +
+            "ISNULL(E.NUM_HR_REPRESENTATION,0) NUM_HR_REPRESENTATION, E.NUM_USER_TYPE, " +
+            "ISNULL((SELECT TOP(1) NDT_FIELD_VALUE FROM NFA_DOCUMENT_TRN B1 WHERE B1.NDT_DOCUMENT_NUMBER = A.NDM_DOCUMENT_NO AND B1.NDT_FIELD = 'selectedOU'), CAST(A.NDM_OU AS VARCHAR(20))) DOCOU, " +
+            "ISNULL((SELECT TOP(1) NDT_FIELD_VALUE FROM NFA_DOCUMENT_TRN B1 WHERE B1.NDT_DOCUMENT_NUMBER = A.NDM_DOCUMENT_NO AND B1.NDT_FIELD = 'selectedPRG'), CAST(A.NDM_PR_GROUP AS VARCHAR(20))) DOCPR, " +
             "(SELECT TOP(1) NOU_OU_DESC FROM NFA_OPERATING_UNITS X WHERE X.NOU_CODE IN (SELECT (SELECT TOP(1) Data FROM dbo.splitString(NDT_FIELD_VALUE,',')) FROM NFA_DOCUMENT_TRN B1 " +
-            "  WHERE B1.NDT_DOCUMENT_NUMBER = A.NDM_DOCUMENT_NO AND B1.NDT_FIELD = 'selectedOU' UNION ALL SELECT C.NOU_CODE)) NOU_OU_DESC, " +
-            "(SELECT TOP(1) NPG_DESC FROM NFA_PR_GROUP X WHERE X.NPG_CODE IN (SELECT (SELECT TOP(1) Data FROM dbo.splitString(NDT_FIELD_VALUE,',')) FROM NFA_DOCUMENT_TRN B1 " +
-            "  WHERE B1.NDT_DOCUMENT_NUMBER = A.NDM_DOCUMENT_NO AND B1.NDT_FIELD = 'selectedPRG' UNION ALL SELECT C.NPG_CODE)) NPG_DESC, " +
+            "  WHERE B1.NDT_DOCUMENT_NUMBER = A.NDM_DOCUMENT_NO AND B1.NDT_FIELD = 'selectedOU' UNION ALL SELECT A.NDM_OU)) NOU_OU_DESC, " +
+            "(SELECT TOP(1) X.DEP_NAME FROM NFA_V_DEPARTMENT X WHERE X.DEP_CODE IN (SELECT (SELECT TOP(1) Data FROM dbo.splitString(NDT_FIELD_VALUE,',')) FROM NFA_DOCUMENT_TRN B1 " +
+            "  WHERE B1.NDT_DOCUMENT_NUMBER = A.NDM_DOCUMENT_NO AND B1.NDT_FIELD = 'selectedPRG' UNION ALL SELECT A.NDM_PR_GROUP)) DEP_NAME, " +
             "IIF(DATEDIFF(day, ISNULL(B.NFA_RECEIVE_DATE, A.NDM_CR_DATE), GETDATE()) > (SELECT TOP(1) NS_SLA_DAYS FROM NFA_SLA WHERE NS_LEVEL_ID = B.NFA_APPROVER_LEVEL), 'SLA Violated', '') SLA_TEXT, " +
             "(SELECT COUNT(1) FROM NFA_ATTACHEMENTS AT WHERE AT.NA_DOCUMENT_NO = A.NDM_DOCUMENT_NO) ATTACHMENTS, " +
+            // Commercial documents show "Cost (Lacs) | Qty (MT)".
+            "(SELECT TOP(1) CAST(Q.NDT_FIELD_VALUE AS NVARCHAR(100)) FROM NFA_DOCUMENT_TRN Q WHERE A.NDM_INITIALS = 'CC' AND Q.NDT_DOCUMENT_NUMBER = A.NDM_DOCUMENT_NO AND Q.NDT_FIELD = @QtyField) QUANTITY, " +
             "(CASE WHEN B.NFA_ACTION_FLAG = 1 THEN 'PENDING' WHEN B.NFA_ACTION_FLAG IN (2,9) THEN 'APPROVED' WHEN B.NFA_ACTION_FLAG = 5 THEN 'REJECTED' " +
             "  WHEN B.NFA_ACTION_FLAG = 0 AND EXISTS (SELECT 1 FROM NFA_ACTION_APPROVERS NAR WHERE NAR.NAA_DOCUMENT_NO = A.NDM_DOCUMENT_NO AND NAR.NAA_USER_ID = @Uid AND UPPER(ISNULL(NAR.NAA_ACTION,'')) LIKE '%RETURN%') THEN 'RETURNED' END) BUCKET " +
-            "FROM NFA_DOCUMENT_MASTER A, NFA_FOR_APPROVAL B, BUSINESS_OUPR C, NFA_DOCUMENT_TYPE D, NFA_USER_MASTER E " +
-            "WHERE B.NFA_APPROVER_ID = E.NUM_USER_ID AND A.NDM_DOCUMENT_NO = B.NFA_DOCUMENT_NO AND A.NDM_BUSINESS = C.NB_CODE AND A.NDM_OU = C.NOU_CODE " +
-            "AND A.NDM_PR_GROUP = C.NPG_CODE AND A.NDM_DOCUMENT_TYPE = D.NDT_CODE AND B.NFA_APPROVER_ID = @Uid AND B.NFA_APPROVER_LEVEL > 0 " +
+            "FROM NFA_DOCUMENT_MASTER A, NFA_FOR_APPROVAL B, NFA_BUSINESS C, NFA_DOCUMENT_TYPE D, NFA_USER_MASTER E " +
+            "WHERE B.NFA_APPROVER_ID = E.NUM_USER_ID AND A.NDM_DOCUMENT_NO = B.NFA_DOCUMENT_NO AND A.NDM_BUSINESS = C.NB_CODE " +
+            "AND A.NDM_DOCUMENT_TYPE = D.NDT_CODE AND B.NFA_APPROVER_ID = @Uid AND B.NFA_APPROVER_LEVEL > 0 " +
             "AND B.NFA_ACTION_FLAG IS NOT NULL AND (B.NFA_ACTION_FLAG <> 0 OR EXISTS (SELECT 1 FROM NFA_ACTION_APPROVERS NAR2 WHERE NAR2.NAA_DOCUMENT_NO = A.NDM_DOCUMENT_NO AND NAR2.NAA_USER_ID = @Uid AND UPPER(ISNULL(NAR2.NAA_ACTION,'')) LIKE '%RETURN%')) " + string.Concat(where.Select(w => "AND " + w + " ")) + ") Z " +
             (bucket == "SEARCH" ? string.Empty : "WHERE Z.BUCKET = @Bucket ") + "ORDER BY Z.NFA_RECEIVE_DATE DESC";
         p.Add("Bucket", bucket);
         sql = sql.Replace("SELECT * FROM (", $"SELECT {top} * FROM (");
 
         var today = DateTime.Today;
-        return await db.QueryAsync(sql, r => Map(r, today, opt), p, ct: ct);
+        var smeButton = PermissionRules.SmeButton(await directory.AccessFactsAsync(user.UserId, ct));   // Rule 3
+        return await db.QueryAsync(sql, r => Map(r, today, opt, smeButton), p, ct: ct);
     }
 
-    private static ApprovalItemDto Map(DbDataReader r, DateTime today, ApplicationOptions opt)
+    private static ApprovalItemDto Map(DbDataReader r, DateTime today, ApplicationOptions opt, bool smeButton)
     {
         var received = r.Date("NFA_RECEIVE_DATE");
         var created = r.Date("NDM_CR_DATE");
@@ -77,10 +80,10 @@ public sealed class ApprovalService(
             r.Long("NFA_ID"), r.Str("NDM_DOCUMENT_NO"), r.Int("NDT_CODE"), r.Str("NDT_DESC"), r.Int("NFA_ACTION_FLAG"), r.Str("BUCKET"),
             r.Dec("NDM_PROPOSAL_COST"), r.Text("NDM_PROPOSAL_TEXT"), r.Text("NDM_PROPOSAL_TEXT"), r.Str("NDM_DOC_YEAR"), created, received,
             r.Str("NDM_CR_LOGIN"), r.Str("NB_DESC"), r.Int("NDM_BUSINESS"), First(r.Str("DOCOU")), r.Str("NOU_OU_DESC"), First(r.Str("DOCPR")),
-            r.Str("NPG_DESC"), Math.Max(0, (int)(today - (received ?? created ?? today).Date).TotalDays), r.Int("ATTACHMENTS"),
-            r.Int("NUM_HR_REPRESENTATION") > 0, r.Int("NUM_SME_INITIATOR") > 2,   // SME Review initiator gate: NUM_SME_INITIATOR > 2
+            r.Str("DEP_NAME"), Math.Max(0, (int)(today - (received ?? created ?? today).Date).TotalDays), r.Int("ATTACHMENTS"),
+            r.Int("NUM_HR_REPRESENTATION") > 0, smeButton,
             opt.TsmUserTypeId > 0 && r.Int("NUM_USER_TYPE") == opt.TsmUserTypeId && r.Int("NDT_CODE") == opt.TsmDocumentTypeId,
-            r.Str("NDM_INITIALS"), r.Int("NFA_CHANGE_MODE"), r.Str("SLA_TEXT"));
+            r.Str("NDM_INITIALS"), r.Int("NFA_CHANGE_MODE"), r.Str("SLA_TEXT"), r.Str("QUANTITY"));
     }
 
     public async Task<IReadOnlyList<OptionDto>> ReturnUsersAsync(CurrentUser user, long nfaId, CancellationToken ct)
@@ -91,12 +94,12 @@ public sealed class ApprovalService(
 
     private static async Task<List<OptionDto>> ReturnCandidatesAsync(IDbSession s, string documentNo, long userId, CancellationToken ct) =>
         // mstrSQL.getdocApprover: initiator + approvers below my level who have acted.
-        await s.QueryAsync(
+        (await s.QueryAsync(
             "SELECT DISTINCT A.NUM_USER_ID CODE, A.NUM_USER_NAME [DESC], B.NFA_APPROVER_LEVEL FROM NFA_USER_MASTER A, NFA_FOR_APPROVAL B " +
             "WHERE A.NUM_USER_ID = B.NFA_APPROVER_ID AND B.NFA_ACTION_FLAG > 0 AND B.NFA_DOCUMENT_NO = @Doc AND B.NFA_APPROVER_LEVEL < " +
             "(SELECT TOP(1) X.NFA_APPROVER_LEVEL FROM NFA_FOR_APPROVAL X WHERE X.NFA_APPROVER_ID = @Uid AND X.NFA_DOCUMENT_NO = @Doc AND X.NFA_ACTION_FLAG = 1) " +
             "ORDER BY B.NFA_APPROVER_LEVEL",
-            r => new OptionDto(r.Long("CODE"), r.Str("DESC")), new { Doc = documentNo, Uid = userId }, ct: ct);
+            r => new OptionDto(r.Long("CODE"), r.Str("DESC")), new { Doc = documentNo, Uid = userId }, ct: ct)).DistinctBy(o => Convert.ToInt64(o.Value)).ToList();
 
     public async Task<string> ApproveAsync(CurrentUser user, long nfaId, ApprovalActionRequest req, CancellationToken ct)
     {
@@ -105,14 +108,16 @@ public sealed class ApprovalService(
         var outcome = await db.InTransactionAsync(async s =>
         {
             await PendingDocumentAsync(s, user, nfaId, doc, ct);
+            if (await IsReturnedToAsync(s, nfaId, ct)) throw new ConflictException("This NFA was returned to you. Please use Re-Approve and answer the return text.");
             var next = await NfaDocumentService.NextApproverAsync(s, doc, ct);
-            var finalId = Convert.ToInt64(await s.ExecuteScalarAsync(
-                "SELECT TOP(1) NFA_APPROVER_ID FROM NFA_FOR_APPROVAL WHERE (NFA_ACTION_FLAG <= 1 OR NFA_ACTION_FLAG IS NULL) AND NFA_APPROVER_LEVEL > 0 AND NFA_DOCUMENT_NO = @Doc ORDER BY NFA_APPROVER_LEVEL DESC",
+            var lastRow = Convert.ToInt64(await s.ExecuteScalarAsync(
+                "SELECT TOP(1) NFA_ID FROM NFA_FOR_APPROVAL WHERE (NFA_ACTION_FLAG <= 1 OR NFA_ACTION_FLAG IS NULL) AND NFA_APPROVER_LEVEL > 0 AND NFA_DOCUMENT_NO = @Doc ORDER BY NFA_APPROVER_LEVEL DESC",
                 new { Doc = doc }, ct: ct) ?? 0);
 
             await NfaDocumentService.ActionComment(s, "Approve", user.UserId, comments, doc, ct);
             await UpdateReplyAsync(s, doc, comments, user.UserId, ct);
-            var isFinal = finalId == user.UserId || next is null;
+            // Compared by task, not by person: someone who is on two levels must not skip the approvers in between.
+            var isFinal = lastRow == nfaId || next is null;
             await SetOwnRowAsync(s, doc, nfaId, user.UserId, isFinal ? DocStatus.FinalApproved : DocStatus.Approved, ct);
             if (!isFinal) await ActivateAsync(s, doc, next!.Value.NfaId, next.Value.ApproverId, changeMode: 0, ct);
             var wasReturned = await WasReturnedToAsync(s, doc, user.UserId, ct);
@@ -147,11 +152,46 @@ public sealed class ApprovalService(
         return $"NFA# {doc} has been approved, communication has been sent to all receipents.";
     }
 
+    public async Task<string> ReApproveAsync(CurrentUser user, long nfaId, ReApproveRequest r, CancellationToken ct)
+    {
+        var doc = (r.DocumentNo ?? string.Empty).Trim();
+        var reply = ReviewText.Require(r.ReplyText, "reply to the return text");
+        var m = await queries.MasterAsync(doc, ct) ?? throw new NotFoundException($"NFA# {doc} was not found.");
+        var changes = ApproverChanges.Between(m, await queries.FieldsAsync(doc, ct), r);
+
+        var answer = await db.InTransactionAsync(async s =>
+        {
+            await PendingDocumentAsync(s, user, nfaId, doc, ct);
+            if (!await IsReturnedToAsync(s, nfaId, ct)) throw new ConflictException("This NFA was not returned to you. Please refresh the list.");
+            await changes.ApplyAsync(s, doc, ct);
+            var a = await ReturnFlow.AnswerAsync(s, doc, user, nfaId, reply, r.ResubmitToId, ct);
+            await PrecloseReviewsAsync(s, doc, ct);
+            await ReturnLog.AnsweredAsync(s, doc, ReturnLog.Reply, user.UserId, a, reply, ct);
+            var changed = changes.Names.Count > 0 ? $" Changed: {string.Join(", ", changes.Names)}." : string.Empty;
+            await WorkflowAudit.LogAsync(s, doc, a.Next is null ? WorkflowAudit.FinalApproved : WorkflowAudit.Resubmitted, $"Document re-approved by {user.UserName}{a.Describe()}{changed}",
+                user.UserId, user.UserId, a.Next?.ApproverId, prevStatus: "Returned", newStatus: a.Next is null ? "Approved" : "Under Approval", remarks: reply, stage: "Re-approve", ct: ct);
+            return a;
+        }, ct: ct);
+
+        var cc = await IsCcAsync(doc, ct);
+        var ctx = await mail.BuildContextAsync(doc, user.UserName, ct);
+        if (answer.Next is null)
+            await mail.QueueAsync(cc ? "CC FINAL APPROVAL" : "NFA FINAL APPROVAL", doc, ctx, ct);
+        else
+            await mail.QueueAsync(cc ? "CC RETURN REPLY" : "NFA RETURN REPLY", doc, ctx with { ReturnReply = reply }, ct);
+        await db.ExecuteAsync("UPDATE NFA_ACTION_APPROVERS SET NAA_ACTIVE = 3, NAA_REPLY = @Reply WHERE NAA_ACTIVE = 2 AND NAA_DOCUMENT_NO = @Doc AND NAA_RETURN_TO = @Uid",
+            new DbParams().Add("Reply", reply, DbType.AnsiString, -1).Add("Doc", doc).Add("Uid", user.UserId), ct: ct);
+        if (answer.Next is { } next)
+            await PushAsync(doc, [next.ApproverId], $"NFA# {doc} awaiting your approval", $"{user.UserName} answered the return: {Short(reply)}",
+                $"NFA# {doc} re-approved", $"{user.UserName} answered the return; it is with {answer.NextName}.", ct);
+        logger.LogInformation("NFA {Doc} re-approved by {User}, next {Next}, changed {Count} field(s)", doc, user.UserId, answer.Next?.ApproverId, changes.Names.Count);
+        return $"NFA# {doc} has been re-approved{(answer.NextName.Length > 0 ? $" and sent to {answer.NextName}" : string.Empty)}.";
+    }
+
     public async Task<string> ReturnAsync(CurrentUser user, long nfaId, ApprovalActionRequest req, CancellationToken ct)
     {
         var doc = req.DocumentNo.Trim();
-        var comments = (req.Remarks ?? string.Empty).Trim();
-        if (comments.Length == 0) throw new BadRequestException("Please put your comments here and try again.");
+        var comments = ReviewText.Require(req.Remarks, "return text");
         if (req.ReturnToUserId is not > 0) throw new BadRequestException("Please select the user to return to and try again.");
         var returnTo = req.ReturnToUserId.Value;
 
@@ -191,8 +231,11 @@ public sealed class ApprovalService(
                 "UPDATE NFA_FOR_APPROVAL SET NFA_RECEIVE_DATE = NULL, NFA_ACTION_DATE = NULL, NFA_ACTION_FLAG = 0, NFA_CHANGE_MODE = 0 WHERE NFA_DOCUMENT_NO = @Doc AND NFA_ID = @Id AND NFA_APPROVER_ID = @Uid",
                 new { Doc = doc, Id = nfaId, Uid = user.UserId }, ct: ct);
             var returnRow = Convert.ToInt64(await s.ExecuteScalarAsync(
-                "SELECT TOP(1) NFA_ID FROM NFA_FOR_APPROVAL WHERE NFA_DOCUMENT_NO = @Doc AND NFA_APPROVER_ID = @To ORDER BY NFA_ID DESC", new { Doc = doc, To = returnTo }, ct: ct) ?? 0);
+                // Someone who is the creator and the first approver gets the document back as creator (level 0).
+                "SELECT TOP(1) NFA_ID FROM NFA_FOR_APPROVAL WHERE NFA_DOCUMENT_NO = @Doc AND NFA_APPROVER_ID = @To AND NFA_ACTION_FLAG > 0 ORDER BY CASE WHEN NFA_APPROVER_LEVEL = 0 THEN 0 ELSE 1 END, NFA_ID DESC", new { Doc = doc, To = returnTo }, ct: ct) ?? 0);
             await ActivateAsync(s, doc, returnRow, returnTo, changeMode: 1, ct);
+
+            await ReturnLog.ReturnedAsync(s, doc, user.UserId, returnTo, comments, newEntryId, ct);
 
             // Audit: returned + new return entry created (plain English, with correct recipient).
             var isToCreator = Convert.ToInt32(await s.ExecuteScalarAsync(
@@ -273,6 +316,7 @@ public sealed class ApprovalService(
         var doc = await PendingDocumentAsync(db, user, nfaId, null, ct);
         var master = await queries.MasterAsync(doc, ct) ?? throw new NotFoundException($"NFA# {doc} was not found.");
         if (req.Approvers.Select(a => a.Lvl).Distinct().Count() != req.Approvers.Count) throw new BadRequestException("Approval levels must be unique.");
+        if (req.Approvers.Any(a => a.Id == user.UserId || a.Id == master.UserId)) throw new BusinessRuleException("The initiator and you cannot be added as approvers.");
 
         await db.InTransactionAsync(async s =>
         {
@@ -295,8 +339,8 @@ public sealed class ApprovalService(
     public async Task<IReadOnlyList<OptionDto>> CollaboratorsAsync(CurrentUser user, int? business, int? ou, string kind, CancellationToken ct)
     {
         if (string.Equals(kind, "SME", StringComparison.OrdinalIgnoreCase))
-            // SME Review reviewer pool: NUM_SME_FLAG > 0.
-            return await db.QueryAsync("SELECT NUM_USER_ID CODE, NUM_USER_NAME [DESC] FROM NFA_USER_MASTER WHERE NUM_USER_ACTIVE = 1 AND ISNULL(NUM_SME_FLAG,0) > 0 ORDER BY NUM_USER_NAME",
+            // SME Review reviewer pool: SME flag = Yes.
+            return await db.QueryAsync($"SELECT NUM_USER_ID CODE, NUM_USER_NAME [DESC] FROM NFA_USER_MASTER WHERE NUM_USER_ACTIVE = 1 AND {PermissionRules.FlagOnSql("NUM_SME_FLAG")} ORDER BY NUM_USER_NAME",
                 r => new OptionDto(r.Long("CODE"), r.Str("DESC")), ct: ct);
         // getBApprover (collaboration): active users of the OU + universal approvers of the business.
         return await db.QueryAsync(
@@ -312,7 +356,12 @@ public sealed class ApprovalService(
             "SELECT COUNT(1) FROM NFA_FOR_APPROVAL WHERE NFA_DOCUMENT_NO = @Doc AND NFA_APPROVER_ID = @Uid AND NFA_ACTION_FLAG = 1",
             new { Doc = doc, Uid = user.UserId }, ct: ct) ?? 0);
         if (pending == 0) throw new ForbiddenException("Collaboration can be raised only while the NFA is pending with you.");
+        if (string.Equals(req.Kind, "SME", StringComparison.OrdinalIgnoreCase) && !PermissionRules.SmeButton(await directory.AccessFactsAsync(user.UserId, ct)))
+            throw new ForbiddenException("Only an SME initiator can request an SME review.");
+        if (!string.Equals(req.Kind, "SME", StringComparison.OrdinalIgnoreCase) && !PermissionRules.CanAccess(await directory.AccessFactsAsync(user.UserId, ct), ApprovalButtons.Collaboration))
+            throw new ForbiddenException("You do not have authorisation for Collaboration. Please contact the administrator.");
         var remark = req.Remark.Trim();
+        if (remark.Length == 0) throw new BadRequestException("Please put your comments and try again.");
         var users = req.UserIds.Where(u => u > 0 && u != user.UserId).Distinct().ToList();
         if (users.Count == 0) throw new BadRequestException("Please select one/more receipent(s) and try again.");
 
@@ -330,8 +379,8 @@ public sealed class ApprovalService(
                 $"SELECT @Doc, @Q, @Uid, NUM_USER_ID, @Remark, NULL, @Url, GETDATE(), @Kind FROM NFA_USER_MASTER WHERE NUM_USER_ACTIVE = 1 AND NUM_USER_ID IN ({ids})", p, ct: ct);
             if (n != users.Count) throw new BadRequestException("One or more selected users are not active. Please refresh and try again.");
             await WorkflowAudit.LogAsync(s, doc, WorkflowAudit.PeerRemark,
-                $"{(string.Equals(req.Kind, "SME", StringComparison.OrdinalIgnoreCase) ? "SME peer review" : "Collaboration")} raised by {user.UserName} for {users.Count} reviewer(s).",
-                user.UserId, stage: "Peer review", remarks: remark, ct: ct);
+                $"{(string.Equals(req.Kind, "SME", StringComparison.OrdinalIgnoreCase) ? "SME review" : "Peer review")} requested by {user.UserName} for {users.Count} reviewer(s).",
+                user.UserId, stage: isSme ? "SME review" : "Peer review", remarks: remark, questionId: q, ct: ct);
             return q;
         }, ct: ct);
 
@@ -393,6 +442,10 @@ public sealed class ApprovalService(
         if (row.Flag != 1) throw new ConflictException("This NFA is no longer pending with you. Please refresh the list.");
         return row.Doc;
     }
+
+    /// <summary>NFA_CHANGE_MODE 1 = the document came to this approver through a return.</summary>
+    private static async Task<bool> IsReturnedToAsync(IDbSession s, long nfaId, CancellationToken ct) =>
+        Convert.ToInt32(await s.ExecuteScalarAsync("SELECT ISNULL(NFA_CHANGE_MODE, 0) FROM NFA_FOR_APPROVAL WHERE NFA_ID = @Id", new { Id = nfaId }, ct: ct) ?? 0) > 0;
 
     private static Task UpdateReplyAsync(IDbSession s, string doc, string reply, long userId, CancellationToken ct) =>
         s.ExecuteAsync(

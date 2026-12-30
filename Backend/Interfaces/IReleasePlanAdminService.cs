@@ -17,7 +17,7 @@ public interface IReleasePlanAdminService
     Task<IReadOnlyList<ReleasePlanApproverRow>> StrategyApproversAsync(long code, CancellationToken ct);
 
     /// <summary>Active users matching the search text (name / e-mail / code).</summary>
-    Task<IReadOnlyList<ReleasePlanUserRow>> SearchUsersAsync(string? text, CancellationToken ct);
+    Task<IReadOnlyList<ReleasePlanUserRow>> SearchUsersAsync(string? text, CancellationToken ct, int? onlyOu = null);
 
     /// <summary>Active allocations; when userId &gt; 0, only that user's.</summary>
     Task<IReadOnlyList<ReleasePlanAllocationRow>> AllocationsAsync(long userId, CancellationToken ct);
@@ -28,6 +28,15 @@ public interface IReleasePlanAdminService
     /// (document type, budget, user) is superseded (no duplicate active rows). Returns a status message.
     /// </summary>
     Task<string> AllocateAsync(CurrentUser by, long code, long userId, CancellationToken ct);
+
+    /// <summary>Users who have the strategy, one row per user.</summary>
+    Task<IReadOnlyList<ReleasePlanMemberRow>> MembersAsync(long code, CancellationToken ct);
+
+    /// <summary>Active users of the strategy's operating unit (own unit or Operating unit access) who do not have the strategy.</summary>
+    Task<IReadOnlyList<ReleasePlanCandidateRow>> CandidatesAsync(long code, CancellationToken ct);
+
+    /// <summary>Take the strategy away from a user: the allocation, and the Release Strategy ID in User Maintenance when it is this strategy.</summary>
+    Task<string> RemoveMemberAsync(CurrentUser by, long code, long userId, CancellationToken ct);
 
     /// <summary>Deactivate an allocation (NURP_ACTIVE = 2). Returns a status message.</summary>
     Task<string> DeallocateAsync(CurrentUser by, long id, CancellationToken ct);

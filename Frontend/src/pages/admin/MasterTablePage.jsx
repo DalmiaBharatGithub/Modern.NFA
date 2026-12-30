@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
-import DataTable from '../../components/common/DataTable';
+import DataTable, { compareValues } from '../../components/common/DataTable';
 import Modal from '../../components/common/Modal';
 import FormField from '../../components/common/FormField';
 import LoadingButton from '../../components/common/LoadingButton';
 import ActiveChip from '../../components/common/ActiveChip';
+import UnitLimitNote, { useUnitScope } from '../../components/admin/UnitLimitNote';
 import { useToast } from '../../context/ToastContext';
 import { useConfirm } from '../../context/ConfirmContext';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
@@ -27,7 +28,11 @@ export default function MasterTablePage({ perms = {} }) {
   useDocumentTitle(cfg ? `${cfg.title} Maintenance` : 'Master Maintenance');
   const toast = useToast();
   const confirm = useConfirm();
-  const canEdit = perms.canModify !== false && !cfg?.readOnly;
+  const scope = useUnitScope();
+  // An MDM user of one unit (Rule 12) changes only the lines of this unit; the server checks it again.
+  const unitOnly = scope && !scope.allUnits ? scope : null;
+  const canEdit = perms.canModify !== false && !cfg?.readOnly && (!unitOnly || cfg?.key === 'lines');
+  const canEditRow = useCallback((r) => canEdit && (!unitOnly || Number(r.NLM_OU) === Number(unitOnly.ouId)), [canEdit, unitOnly]);
 
   const [state, setState] = useState({ loading: true, rows: [] });
   const [editor, setEditor] = useState(null);      // { mode, row, saving }
@@ -40,9 +45,9 @@ export default function MasterTablePage({ perms = {} }) {
     if (!cfg) return;
     setState((s) => ({ ...s, loading: true }));
     masterTableService.list(cfg.key)
-      .then((rows) => setState({ loading: false, rows: Array.isArray(rows) ? rows : [] }))
+      .then((rows) => setState({ loading: false, rows: (Array.isArray(rows) ? [...rows] : []).sort((a, b) => compareValues(idOf(a), idOf(b))) }))   // screen, Excel and print by code
       .catch((e) => { toast.error(e); setState({ loading: false, rows: [] }); });
-  }, [cfg, toast]);
+  }, [cfg, toast, idOf]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -64,9 +69,9 @@ export default function MasterTablePage({ perms = {} }) {
           .map((r) => {
             const value = r[valCol];
             const lab = labelCol ? r[labelCol] : value;
-            return { value, label: String(value) === String(lab) ? String(lab) : `${value} — ${lab}` };
+            return { value, text: lab, label: String(value) === String(lab) ? String(lab) : `${value} — ${lab}` };
           });
-        setOpts((o) => ({ ...o, [c.name]: list }));
+        setOpts((o) => ({ ...o, [c.name]: [...(c.first || []), ...list] }));
       }).catch(() => {});
     });
   }, [cfg]);
@@ -78,7 +83,7 @@ export default function MasterTablePage({ perms = {} }) {
 
   const listColumns = useMemo(() => {
     if (!cfg) return [];
-    const cols = [{ key: cfg.pk, header: 'Code', sortable: true, render: (r) => <span className="fw-semibold">{idOf(r)}</span> }];
+    const cols = [{ key: cfg.pk, header: 'Code', sortable: true, sortValue: idOf, render: (r) => <span className="fw-semibold">{idOf(r)}</span> }];
     cfg.columns.filter((c) => c.inList && c.name !== cfg.pk).forEach((c) => {
       cols.push({ key: c.name, header: c.label, sortable: c.type !== 'memo', render: (r) => <span className={c.type === 'memo' ? 'text-truncate d-inline-block' : ''} style={c.type === 'memo' ? { maxWidth: 320 } : undefined}>{c.type === 'select' ? optLabel(c.name, r[c.name]) : fmt(r[c.name])}</span> });
     });
@@ -86,10 +91,10 @@ export default function MasterTablePage({ perms = {} }) {
     cols.push({
       key: '_act', header: '', sortable: false, className: 'text-end', render: (r) => (
         <span className="d-inline-flex gap-1 justify-content-end">
-          <button className="btn btn-sm btn-outline-secondary" title="Edit" disabled={!canEdit} onClick={() => openEdit(r)}><i className="fa-solid fa-pen" /></button>
+          <button className="btn btn-sm btn-outline-secondary" title="Edit" disabled={!canEditRow(r)} onClick={() => openEdit(r)}><i className="fa-solid fa-pen" /></button>
           {cfg.activeCol && (
             <button className={`btn btn-sm ${Number(r[cfg.activeCol]) === 1 ? 'btn-outline-danger' : 'btn-outline-success'}`}
-              title={Number(r[cfg.activeCol]) === 1 ? 'Deactivate' : 'Activate'} disabled={!canEdit || busy === idOf(r)} onClick={() => toggle(r)}>
+              title={Number(r[cfg.activeCol]) === 1 ? 'Deactivate' : 'Activate'} disabled={!canEditRow(r) || busy === idOf(r)} onClick={() => toggle(r)}>
               <i className={`fa-solid ${Number(r[cfg.activeCol]) === 1 ? 'fa-ban' : 'fa-check'}`} />
             </button>
           )}
@@ -97,7 +102,7 @@ export default function MasterTablePage({ perms = {} }) {
       ),
     });
     return cols;
-  }, [cfg, canEdit, busy, idOf, optLabel]);
+  }, [cfg, canEditRow, busy, idOf, optLabel]);
 
   // List print — opens a print-ready view of the current grid.
   const printList = () => {
@@ -112,14 +117,19 @@ export default function MasterTablePage({ perms = {} }) {
       + '<style>body{font-family:Arial,Helvetica,sans-serif;margin:24px;color:#222}h2{margin:0 0 2px}.meta{color:#666;font-size:12px;margin-bottom:12px}'
       + '.banner{width:100%;max-height:120px;object-fit:contain;margin-bottom:12px}'
       + 'table{border-collapse:collapse;width:100%;font-size:12px}th,td{border:1px solid #999;padding:4px 8px;text-align:left}th{background:#eee}</style></head><body>'
-      + `<img class="banner" src="${esc(BANNER)}" alt="" onerror="this.style.display='none'" />`
+      + `<img class="banner" src="${esc(BANNER)}" alt="" />`
       + `<h2>${esc(cfg.title)} Maintenance</h2><div class="meta">Printed ${esc(new Date().toLocaleString())} &middot; ${state.rows.length} record(s)</div>`
       + `<table><thead><tr>${headers.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>`
       + bodyRows.map((row) => `<tr>${row.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')
-      + '</tbody></table><script>window.onload=function(){window.print();}</script></body></html>';
+      + '</tbody></table></body></html>';
     const w = window.open('', '_blank');
     if (!w) { toast.error('Please allow pop-ups to print the list.'); return; }
     w.document.write(html); w.document.close();
+    // Printing starts from here: the security policy of the site does not run scripts written into a page.
+    const banner = w.document.querySelector('.banner');
+    const print = () => { w.focus(); w.print(); };
+    if (!banner || banner.complete) setTimeout(print, 100);
+    else { banner.onload = print; banner.onerror = () => { banner.remove(); print(); }; }
   };
 
   // Excel export of the current grid (real .xlsx via ExcelJS). Select columns export their label.
@@ -138,7 +148,7 @@ export default function MasterTablePage({ perms = {} }) {
 
   function openAdd() {
     const row = {};
-    cfg.columns.forEach((c) => { row[c.name] = ''; });
+    cfg.columns.forEach((c) => { row[c.name] = c.initial; });
     setEditor({ mode: 'add', row, saving: false });
   }
   function openEdit(r) {
@@ -148,7 +158,11 @@ export default function MasterTablePage({ perms = {} }) {
     setEditor({ mode: 'edit', row, saving: false });
   }
 
-  const setField = (name, v) => setEditor((e) => ({ ...e, row: { ...e.row, [name]: v } }));
+  const setField = (name, v) => setEditor((e) => {
+    const row = { ...e.row, [name]: v };
+    cfg.columns.filter((c) => c.fillFrom === name).forEach((c) => { row[c.name] = (opts[name] || []).find((o) => String(o.value) === String(v))?.text ?? ''; });
+    return { ...e, row };
+  });
 
   const save = async () => {
     const { mode, row } = editor;
@@ -197,9 +211,10 @@ export default function MasterTablePage({ perms = {} }) {
           <button className="btn btn-outline-secondary btn-sm me-2" onClick={printList}><i className="fa-solid fa-print me-1" />Print List</button>
           {canEdit && <button className="btn btn-primary btn-sm" onClick={openAdd}><i className="fa-solid fa-plus me-1" />Add {cfg.title}</button>}
         </>} />
+      <UnitLimitNote scope={scope}>{cfg.key === 'lines' ? 'You can change the lines of this unit.' : 'This table applies to all units, so you can read it but not change it.'}</UnitLimitNote>
       <div className="card">
         <div className="card-body">
-          <DataTable columns={listColumns} rows={state.rows} loading={state.loading}
+          <DataTable key={cfg.key} defaultSort={{ key: cfg.pk, dir: 1 }} columns={listColumns} rows={state.rows} loading={state.loading}
             rowKey={(r) => idOf(r)} emptyMessage={`No ${cfg.title.toLowerCase()} records yet.`} />
         </div>
       </div>
@@ -213,7 +228,7 @@ export default function MasterTablePage({ perms = {} }) {
           </>}>
           <div className="row g-3">
             {cfg.columns.map((c) => {
-              const readOnly = editor.mode === 'edit' && c.name === cfg.pk;
+              const readOnly = (editor.mode === 'edit' && c.name === cfg.pk) || !!c.fillFrom;
               const wide = c.type === 'memo' || c.type === 'html';
               return (
                 <div className={wide ? 'col-12' : 'col-12 col-sm-6'} key={c.name}>

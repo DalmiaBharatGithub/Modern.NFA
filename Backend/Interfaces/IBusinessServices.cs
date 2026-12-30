@@ -48,7 +48,9 @@ public interface IDashboardService
 
 public interface INfaDocumentService
 {
-    Task<IReadOnlyList<NfaListItemDto>> MyDocumentsAsync(CurrentUser user, string screen, int? nfaType, CancellationToken ct);
+    Task<IReadOnlyList<NfaListItemDto>> MyDocumentsAsync(CurrentUser user, string screen, int? nfaType, bool custom, CancellationToken ct);
+    /// <summary>Open returns of a document: the question addressed to the user and the approvers it can be sent back to.</summary>
+    Task<ReturnChainDto> ReturnChainAsync(CurrentUser user, string documentNo, CancellationToken ct);
     Task<NfaDetailDto> DetailsAsync(CurrentUser user, string documentNo, CancellationToken ct);
     Task<SaveResultDto> SaveDraftAsync(CurrentUser user, NfaSaveRequest request, CancellationToken ct);
     Task<SaveResultDto> SubmitAsync(CurrentUser user, string documentNo, NfaSaveRequest request, CancellationToken ct);
@@ -62,6 +64,8 @@ public interface INfaDocumentService
     Task<string> RequestAllocationAsync(CurrentUser user, long strategyId, int docType, int budget, CancellationToken ct);
     Task<IReadOnlyList<ThreadDto>> ClarificationsAsync(string documentNo, CancellationToken ct);
     Task<IReadOnlyList<ThreadDto>> CollaborationsAsync(string documentNo, CancellationToken ct);
+    /// <summary>Return Log of a document in the order it happened (Clarification tab).</summary>
+    Task<IReadOnlyList<ReturnLogDto>> ReturnLogAsync(string documentNo, CancellationToken ct);
     /// <summary>Workflow audit events + return-entry history for the Activity Log tab.</summary>
     Task<DocumentActivityDto> ActivityAsync(string documentNo, CancellationToken ct);
     /// <summary>Send a reminder e-mail to the approver currently holding the document and record it in the activity log.</summary>
@@ -86,6 +90,8 @@ public interface IApprovalService
     Task<IReadOnlyList<ApprovalItemDto>> SearchAsync(CurrentUser user, ApprovalSearchQuery query, CancellationToken ct);
     Task<IReadOnlyList<OptionDto>> ReturnUsersAsync(CurrentUser user, long nfaId, CancellationToken ct);
     Task<string> ApproveAsync(CurrentUser user, long nfaId, ApprovalActionRequest request, CancellationToken ct);
+    /// <summary>Answer of an approver to whom the document was returned: optional changes, reply text and the receiver in the return chain.</summary>
+    Task<string> ReApproveAsync(CurrentUser user, long nfaId, ReApproveRequest request, CancellationToken ct);
     Task<string> ReturnAsync(CurrentUser user, long nfaId, ApprovalActionRequest request, CancellationToken ct);
     Task<string> RejectAsync(CurrentUser user, long nfaId, ApprovalActionRequest request, CancellationToken ct);
     Task<IReadOnlyList<CandidateDto>> ForwardCandidatesAsync(CurrentUser user, string? documentNo, CancellationToken ct);
@@ -107,7 +113,8 @@ public interface INfaLogService
 {
     Task<LogUserContextDto> UserContextAsync(CurrentUser user, CancellationToken ct);
     Task<IReadOnlyList<LogRowDto>> SearchAsync(CurrentUser user, LogSearchRequest request, CancellationToken ct);
-    Task<IReadOnlyList<ReportStageDto>> StagesAsync(IReadOnlyList<long> documentNos, CancellationToken ct);
+    Task<IReadOnlyList<OptionDto>> MyUnitsAsync(CurrentUser user, NFA.Api.Services.AccessArea area, CancellationToken ct);
+    Task<IReadOnlyList<ReportStageDto>> StagesAsync(CurrentUser user, IReadOnlyList<long> documentNos, CancellationToken ct);
     Task<IReadOnlyList<ActivityLogRowDto>> ActivityLogAsync(CurrentUser user, ActivityLogFilter filter, CancellationToken ct);
 }
 
@@ -136,6 +143,46 @@ public interface IMasterDataService
     Task<IReadOnlyList<MasterOptionDto>> LineOptionsAsync(int? ouId, CancellationToken ct);
 }
 
+/// <summary>Rule Management: built-in rules 1-11 and custom rules (menus, submenus, SME button → users).</summary>
+public interface IRuleAdminService
+{
+    /// <summary>Active users with their rules, by default or allocated by an administrator, and the options of each rule.</summary>
+    Task<RuleAllocationsDto> AllocationsAsync(CancellationToken ct);
+    Task<IReadOnlyList<RuleDto>> ListAsync(CancellationToken ct);
+    Task<RuleCatalogDto> CatalogAsync(CancellationToken ct);
+    Task<RuleDto> CreateAsync(CurrentUser by, RuleRequest request, CancellationToken ct);
+    Task<RuleDto> UpdateAsync(CurrentUser by, int id, RuleRequest request, CancellationToken ct);
+    Task DeleteAsync(CurrentUser by, int id, CancellationToken ct);
+    Task<IReadOnlyList<GroupMemberDto>> UsersAsync(int id, CancellationToken ct);
+    /// <summary>All rules with the ones that apply to the user (card "Applied rules").</summary>
+    Task<IReadOnlyList<UserRuleDto>> UserRulesAsync(long userId, CancellationToken ct);
+    Task<IReadOnlyList<UserRuleDto>> SetUserRuleAsync(CurrentUser by, long userId, int ruleId, bool applied, CancellationToken ct);
+    /// <summary>Replaces the users of rule 1-4 or a custom rule; returns the names of users whose individual "Deny" still wins over the rule.</summary>
+    Task<IReadOnlyList<string>> SetUsersAsync(CurrentUser by, int id, IReadOnlyCollection<long> userIds, CancellationToken ct);
+}
+
+/// <summary>ACCESS_MGMT_TABLE: Operating Unit access per user.</summary>
+public interface IAccessAdminService
+{
+    Task<UserAccessDto> GetAsync(long userId, CancellationToken ct);
+    Task<UserAccessDto> SaveAsync(CurrentUser by, long userId, IReadOnlyList<AccessEntryItem> entries, CancellationToken ct);
+}
+
+/// <summary>Saved templates: personal, or published by an ADMIN for all users (read-only for them).</summary>
+public interface ITemplateService
+{
+    Task<IReadOnlyList<TemplateDto>> ListAsync(CurrentUser user, string screen, CancellationToken ct);
+    Task<TemplateDto> SaveAsync(CurrentUser user, TemplateRequest request, CancellationToken ct);
+    Task DeleteAsync(CurrentUser user, long id, CancellationToken ct);
+}
+
+/// <summary>Compares NFA_USER_MASTER with its master tables (after an HR4U sync) and saves corrections.</summary>
+public interface IUserMasterReviewService
+{
+    Task<UserMasterReviewDto> ReviewAsync(CancellationToken ct);
+    Task CorrectAsync(CurrentUser by, long userId, UserMasterCorrectionRequest request, CancellationToken ct);
+}
+
 /// <summary>User groups, members and group form allocation.</summary>
 public interface IGroupAdminService
 {
@@ -158,7 +205,8 @@ public interface IReleaseStrategyService
     /// <summary>Change-approver popup: validate an e-mail and return the eligible approver for the OU (null when not an approver of this OU).</summary>
     Task<RoutingApproverDto?> ResolveApproverByEmailAsync(int ouId, string email, CancellationToken ct);
     Task<long> CreateAsync(CurrentUser by, RoutingKey key, IReadOnlyList<RoutingLevelItem> levels, string? note, CancellationToken ct);
-    Task<string> UpdateAsync(CurrentUser by, long routingId, IReadOnlyList<RoutingLevelItem> levels, CancellationToken ct);
+    /// <param name="changeDocuments">Administrator: the change of approvers is carried into running NFAs of this strategy.</param>
+    Task<string> UpdateAsync(CurrentUser by, long routingId, IReadOnlyList<RoutingLevelItem> levels, bool changeDocuments, CancellationToken ct);
     Task<long> CopyAsync(CurrentUser by, RoutingCopyRequest request, CancellationToken ct);
     Task<RoutingHistoryDto> HistoryAsync(long routingId, CancellationToken ct);
     Task<RoutingTemplateDataDto> TemplateDataAsync(CancellationToken ct);
@@ -171,11 +219,18 @@ public interface IRoutingAdminService
     Task<RoutingDto?> SearchAsync(RoutingKey key, CancellationToken ct);
     Task<RoutingCreatedDto> CreateAsync(CurrentUser by, RoutingCreateRequest request, CancellationToken ct);
     Task DeleteAsync(CurrentUser by, long routingId, CancellationToken ct);
-    Task<IReadOnlyList<OptionDto>> ApproverCandidatesAsync(int businessId, int ouId, int prgId, int docType, CancellationToken ct);
+    /// <param name="units">null = all operating units.</param>
+    Task<IReadOnlyList<SwitchApproverDto>> SwitchApproversAsync(IReadOnlySet<int>? units, CancellationToken ct);
+    /// <param name="units">null = all operating units.</param>
+    Task<SwitchOptionsDto> SwitchOptionsAsync(bool administrator, IReadOnlySet<int>? units, CancellationToken ct);
     /// <summary>Switch approver step 1: routing levels (SQL-1) and documents (SQL-2) of the approver, for row selection.</summary>
     Task<RestructurePreviewDto> PreviewRestructureAsync(RestructureRequest request, CancellationToken ct);
     /// <summary>Switch approver step 2: applies swap / add after / add before / remove to the selected routing levels and documents.</summary>
     Task<string> ApplyRestructureAsync(CurrentUser by, RestructureApplyRequest request, CancellationToken ct);
+    /// <summary>Approver levels of one submitted NFA (number, or running number).</summary>
+    Task<NfaApproversDto> NfaApproversAsync(string documentNo, CancellationToken ct);
+    /// <summary>Changes the approver of one level that is pending or not reached yet.</summary>
+    Task<string> SwitchNfaApproverAsync(CurrentUser by, NfaApproverSwitchRequest request, CancellationToken ct);
 }
 
 /// <summary>Mail queue (NFA_MAIL_TEMPLATES + CREATE_MAIL_TASK → NFA_COMMUNICATION), same as legacy mailClass.createTask.</summary>

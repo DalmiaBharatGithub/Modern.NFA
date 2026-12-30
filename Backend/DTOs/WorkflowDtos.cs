@@ -5,7 +5,7 @@ public sealed record ApprovalItemDto(
     decimal Cost, string Title, string ProposalText, string FinancialYear, DateTime? CreatedOn, DateTime? ReceivedOn,
     string Owner, string Business, int BusinessId, int OuCode, string OuName, int DeptCode, string DeptName,
     int WithYouDays, int Attachments, bool HrRepresentation, bool SmeInitiator, bool TsmEnabled,
-    string Initials, int ChangeMode, string SlaText);
+    string Initials, int ChangeMode, string SlaText, string Quantity);
 
 public sealed record VendorAddressDto(
     string Vendor, string Address1, string Address2, string City, string District, string State,
@@ -14,11 +14,15 @@ public sealed record VendorAddressDto(
 public sealed record PeerReviewDto(
     long Code, string DocumentNo, int QuestionId, string Proposal, string Initiator, DateTime? InitiatedOn,
     string InitiatorComment, string Reviewer, DateTime? ReviewedOn, string ReviewerComment, int TaskStatus,
-    int DocStatus, DateTime? CreatedOn, string CreatedBy);
+    int DocStatus, DateTime? CreatedOn, string CreatedBy, int Kind);
 
 public sealed record CanReplyDto(bool Allowed, string Reason);
 
-public sealed record LogUserContextDto(int UserType, int UnitApprover, int UniversalApprover, int OuId, int DeptId, string DefaultFY);
+public sealed record LogUserContextDto(int UserType, int UnitApprover, int UniversalApprover, int OuId, int DeptId, string DefaultFY)
+{
+    /// <summary>Built-in rules that are inactive (RULE_05, 06, 07, 09 decide which documents are listed).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlySet<string> RulesOff { get; init; } = new HashSet<string>();
+}
 
 public sealed record LogRowDto(
     string DocumentNo, string Title, string FinancialYear, DateTime? CreatedOn, string OuName, string DeptName,

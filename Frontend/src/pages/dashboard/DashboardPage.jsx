@@ -10,6 +10,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { dashboardService } from '../../services/dashboardService';
 import { ROUTES } from '../../routes/routePaths';
+import { approvalLink, documentLink, reviewLink } from '../../routes/documentLinks';
 import { effectiveStatus } from '../../utils/constants';
 import { currentFinancialYear, formatDate, formatLacs } from '../../utils/formatters';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
@@ -55,12 +56,11 @@ export default function DashboardPage() {
 
   // Requirement 3 — a pending task row opens the right screen with the document loaded and its action ready.
   const openTask = (t) => {
-    const doc = encodeURIComponent(t.documentNo);
-    if (t.kind === 'PEER') navigate(`${ROUTES.PEER_REVIEW}?doc=${doc}`);
-    else if (t.kind === 'RETURN_CREATOR') navigate(`${ROUTES.COMPOSE}?doc=${doc}&mode=edit`);
-    else navigate(`${ROUTES.APPROVAL}?doc=${doc}`);
+    if (t.kind === 'PEER' || t.kind === 'SME') navigate(reviewLink(t.documentNo, { sme: t.kind === 'SME', questionId: t.refId }));
+    else if (t.kind === 'RETURN_CREATOR') navigate(documentLink(t.documentNo, t.screen, 'edit'));
+    else navigate(approvalLink(t.documentNo));
   };
-  const actionTone = (k) => (k === 'RETURN_CREATOR' ? 'warning' : k === 'PEER' ? 'primary' : 'info');
+  const actionTone = (k) => (k === 'RETURN_CREATOR' ? 'warning' : k === 'PEER' || k === 'SME' ? 'primary' : 'info');
 
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';

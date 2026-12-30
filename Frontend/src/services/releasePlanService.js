@@ -14,6 +14,12 @@ export const releasePlanService = {
   strategies: (params) => (mock ? ok([]) : http.get(API.releasePlans.strategies, params)),
   /** Approver levels of one strategy (for the View Approvers cross-check). */
   approvers: (code) => (mock ? ok([]) : http.get(API.releasePlans.approvers(code))),
+  /** Users who have the strategy (tab Members). */
+  members: (code) => (mock ? ok([]) : http.get(API.releasePlans.members(code))),
+  /** Active users of the operating unit who do not have the strategy (tab Available Users). */
+  candidates: (code) => (mock ? ok([]) : http.get(API.releasePlans.candidates(code))),
+  /** Take the strategy away from a user. */
+  removeMember: (code, userId) => (mock ? ok('Removed.') : http.delete(API.releasePlans.member(code, userId))),
   /** Active users by name / e-mail / code. */
   users: (search = '') => (mock ? ok([]) : http.get(API.releasePlans.users, { search })),
   /** Active allocations; userId > 0 filters to one user. */

@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
 import TabNav from '../../components/common/TabNav';
 import FormField, { SelectInput } from '../../components/common/FormField';
 import MultiSelect from '../../components/common/MultiSelect';
-import RichTextEditor from '../../components/common/RichTextEditor';
+import PlainTextArea from '../../components/common/PlainTextArea';
 import { LoadingOverlay } from '../../components/common/Loader';
 import NfaActionBar from '../../components/nfa/NfaActionBar';
 import MyNfaDrawer from '../../components/nfa/MyNfaDrawer';
 import AttachmentsPanel from '../../components/nfa/AttachmentsPanel';
 import ApprovalsTable from '../../components/nfa/ApprovalsTable';
 import ThreadTable from '../../components/nfa/ThreadTable';
+import ClarificationTab, { openReturnRemark } from '../../components/nfa/ClarificationTab';
 import CustomApproverModal from '../../components/nfa/CustomApproverModal';
 import ReportPreviewModal from '../../components/nfa/ReportPreviewModal';
 import ReturnReplyModal from '../../components/nfa/ReturnReplyModal';
@@ -20,7 +22,7 @@ import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { lookupService } from '../../services/lookupService';
 import { nfaService } from '../../services/nfaService';
 import { validateCommercialNfa, sanitizeNumber } from '../../utils/validators';
-import { BUDGET_PLAN } from '../../utils/constants';
+import { BUDGET_PLAN, DOC_STATUS } from '../../utils/constants';
 import { todayIso } from '../../utils/formatters';
 import { COMMERCIAL_SCREENS } from './commercialScreens';
 
@@ -35,6 +37,7 @@ export default function CommercialNfaPage({ screenKey, perms = {} }) {
   const emptyForm = useMemo(() => ({ ...EMPTY, department: cfg.departmentCode }), [cfg.departmentCode]);
   const doc = useNfaDocument({ screen: cfg.formId, emptyForm });
   const { form, setForm, meta, locked } = doc;
+  const costFixed = !!meta.returnFlag || (!!meta.documentNo && Number(meta.status) !== DOC_STATUS.DRAFT);   // fixed with the submission
   const [tab, setTab] = useState('proposal');
   const [lk, setLk] = useState({ docTypes: [], ous: [], depts: [] });
   const [drawer, setDrawer] = useState(false);
@@ -66,6 +69,17 @@ export default function CommercialNfaPage({ screenKey, perms = {} }) {
       .then((rows) => setRouting({ loading: false, rows })).catch(() => setRouting({ loading: false, rows: [] }));
   }, [form.docType, form.budget, form.selectedOUs, meta.documentNo, cfg.departmentCode]);
 
+  // ?doc=…&mode=view|edit from a notification or a dashboard task (runs once per document)
+  const [searchParams] = useSearchParams();
+  const openedLink = useRef('');
+  useEffect(() => {
+    const no = searchParams.get('doc');
+    if (!no || openedLink.current === no) return;
+    openedLink.current = no;
+    doc.open({ documentNo: no }, searchParams.get('mode') === 'edit' ? 'edit' : 'view');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }));
   const selectedType = lk.docTypes.find((t) => String(t.value) === String(form.docType));
   const payload = () => ({ ...form, department: cfg.departmentCode, screen: cfg.formId, businessId: user?.businessId });
@@ -80,7 +94,7 @@ export default function CommercialNfaPage({ screenKey, perms = {} }) {
 
   const tabs = [
     { key: 'proposal', label: 'Proposal', icon: 'fa-regular fa-file-lines' },
-    { key: 'clarification', label: 'Clarification', icon: 'fa-regular fa-circle-question', badge: doc.related.clarifications.length },
+    { key: 'clarification', label: 'Clarification', icon: 'fa-regular fa-circle-question', badge: doc.related.returnLog.length },
     { key: 'collaboration', label: 'Collaboration', icon: 'fa-solid fa-handshake-angle', badge: doc.related.collaborations.length },
     { key: 'attachments', label: 'Attachments', icon: 'fa-solid fa-paperclip', badge: doc.files.rows.length },
     { key: 'approvals', label: 'Approvals', icon: 'fa-solid fa-route' },
@@ -136,8 +150,8 @@ export default function CommercialNfaPage({ screenKey, perms = {} }) {
                 </FormField>
               </div>
               <div className="col-12 col-md-4">
-                <FormField label="Cost [Lacs (₹)]" required htmlFor="ccost">
-                  <div className="input-group"><span className="input-group-text">₹</span><input id="ccost" className="form-control" inputMode="decimal" placeholder="Lacs (₹)" value={form.cost} onChange={(e) => set('cost')(sanitizeNumber(e.target.value))} /><span className="input-group-text">Lacs</span></div>
+                <FormField label="Cost [Lacs (₹)]" required htmlFor="ccost" help={costFixed ? 'The value cannot be changed after submission.' : undefined}>
+                  <div className="input-group"><span className="input-group-text">₹</span><input id="ccost" className="form-control" inputMode="decimal" placeholder="Lacs (₹)" value={form.cost} disabled={costFixed} onChange={(e) => set('cost')(sanitizeNumber(e.target.value))} /><span className="input-group-text">Lacs</span></div>
                 </FormField>
               </div>
               <div className="col-12 col-md-4">
@@ -148,13 +162,13 @@ export default function CommercialNfaPage({ screenKey, perms = {} }) {
               <div className="col-12 col-md-4"><FormField label="Linked Proposal" htmlFor="clink"><input id="clink" className="form-control" value={form.linkedProposal} onChange={(e) => set('linkedProposal')(e.target.value)} placeholder="Reference NFA (optional)" autoComplete="off" /></FormField></div>
               <div className="col-12">
                 <FormField label="Description" required>
-                  <RichTextEditor value={form.description} onChange={set('description')} readOnly={locked} maxLength={cfg.descriptionMax || undefined} minHeight={180}
+                  <PlainTextArea value={form.description} onChange={set('description')} readOnly={locked} maxLength={cfg.descriptionMax || undefined} minHeight={180}
                     placeholder={cfg.descriptionMax ? `Description of approvals (${cfg.descriptionMax} characters max)` : 'Description of approvals'} />
                 </FormField>
               </div>
             </fieldset>
           )}
-          {tab === 'clarification' && <ThreadTable rows={doc.related.clarifications} loading={doc.related.loading} emptyTitle="No clarifications" emptyIcon="fa-regular fa-circle-question" />}
+          {tab === 'clarification' && <ClarificationTab rows={doc.related.returnLog} loading={doc.related.loading} />}
           {tab === 'collaboration' && <ThreadTable rows={doc.related.collaborations} loading={doc.related.loading} emptyTitle="No collaboration requests" emptyIcon="fa-solid fa-handshake-angle" />}
           {tab === 'attachments' && <AttachmentsPanel documentNo={meta.documentNo} files={doc.files.rows} loading={doc.files.loading} onChanged={doc.reloadFiles} locked={locked} lockMessage={doc.lockMessage} />}
           {tab === 'approvals' && <ApprovalsTable rows={meta.documentNo ? doc.related.approvals : routing.rows} loading={routing.loading || doc.related.loading} showDoa={false} />}
@@ -168,8 +182,8 @@ export default function CommercialNfaPage({ screenKey, perms = {} }) {
         loadCandidates={() => nfaService.customApproverCandidates({ docType: form.docType })}
         onConfirm={async (list) => { await nfaService.saveCustomApprovers(meta.documentNo, list); set('customApprovers')(list); toast.success('Custom approval matrix updated.'); }} />
       <ReportPreviewModal documentNo={printNo} onClose={() => setPrintNo(null)} />
-      <ReturnReplyModal show={replyOpen} documentNo={meta.documentNo} onClose={() => setReplyOpen(false)}
-        onSubmit={async (text) => { setReplyOpen(false); await doc.submit(payload(), { requireDraft: true, replyText: text }); }} />
+      <ReturnReplyModal show={replyOpen} documentNo={meta.documentNo} questionText={openReturnRemark(doc.related.returnLog)} onClose={() => setReplyOpen(false)}
+        onSubmit={async (text, resubmitToId) => { if (await doc.submit(payload(), { requireDraft: true, replyText: text, resubmitToId })) setReplyOpen(false); }} />
     </div>
   );
 }

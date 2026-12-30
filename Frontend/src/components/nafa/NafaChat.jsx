@@ -25,8 +25,8 @@ export default function NafaChat({ open, onClose }) {
   const first = (user?.userName || '').split(' ')[0];
   const [messages, setMessages] = useState(() => [{
     id: ++seq, role: 'bot', at: new Date(),
-    text: `Hi${first ? ` ${titleCase(first)}` : ''}! I'm NAFA, your NFA assistant. Ask me to find NFAs – by number, financial year, plant, dates, who created or approved them – and I'll give you the results in Excel. You can also ask me how things work, like "How do I create a Custom NFA?".`,
-    reply: { suggestions: ['NFA 123', 'How many NFAs in this FY?', 'How do I use a Custom NFA?', 'What is in the Status Summary export?'] },
+    text: `Hi${first ? ` ${titleCase(first)}` : ''}! I'm NAFA, your NFA assistant. Ask me to find NFAs – by number, financial year, plant, dates, who created or approved them – and I'll give you the results in Excel. You can also ask me how things work, like "How do I create a Custom Document?".`,
+    reply: { suggestions: ['NFA 123', 'How many NFAs in this FY?', 'How do I use a Custom Document?', 'What is in the Status Summary export?'] },
   }]);
   const [filter, setFilter] = useState(emptyFilter);
   const [input, setInput] = useState('');

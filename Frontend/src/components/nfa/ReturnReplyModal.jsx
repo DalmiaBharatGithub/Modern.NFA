@@ -1,8 +1,11 @@
 import { useState, useEffect } from 'react';
 import Modal from '../common/Modal';
-import RichTextEditor from '../common/RichTextEditor';
+import PlainTextArea from '../common/PlainTextArea';
+import LoadingButton from '../common/LoadingButton';
+import ReturnChainPicker, { defaultReceiver } from './ReturnChainPicker';
 import { useToast } from '../../context/ToastContext';
 import { nfaService } from '../../services/nfaService';
+import { reviewTextError } from '../../utils/validators';
 
 const STATUS_UI = {
   'Complete': { tone: 'success', icon: 'fa-circle-check' },
@@ -12,6 +15,7 @@ const STATUS_UI = {
 const plain = (html) => (html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').trim();
 
 /**
+ * onSubmit(text, approverId) – approverId = receiver chosen in the return chain (default: the approver who started it).
  * Reply to approver when re-submitting a returned NFA (reply_DIVCP / Return_Process_Approval).
  * Requirement 4: an advisory AI/heuristic check of the response against the clarification is offered before
  * submit. It never edits the response and never blocks submission — the user may accept or ignore it.
@@ -21,19 +25,31 @@ export default function ReturnReplyModal({ show, documentNo, questionText = '', 
   const [text, setText] = useState('');
   const [ai, setAi] = useState(null);       // last validation result
   const [checking, setChecking] = useState(false);
-  useEffect(() => { if (show) { setText(''); setAi(null); } }, [show]);
+  const [chain, setChain] = useState({ loading: true, data: null });
+  const [receiver, setReceiver] = useState(null);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!show) return;
+    setText(''); setAi(null); setSaving(false); setChain({ loading: true, data: null });
+    nfaService.returnChain(documentNo).then((data) => { setChain({ loading: false, data }); setReceiver(defaultReceiver(data)); })
+      .catch((e) => { toast.error(e); setChain({ loading: false, data: null }); });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [show, documentNo]);
+  const question = chain.data?.question || questionText;
 
   const validate = async () => {
     if (!plain(text)) { toast.warning('Please put your comments here and try again.'); return null; }
     setChecking(true);
-    try { const r = await nfaService.validateClarification(documentNo, plain(questionText), plain(text)); setAi(r); return r; }
+    try { const r = await nfaService.validateClarification(documentNo, plain(question), plain(text)); setAi(r); return r; }
     catch (e) { toast.error(e); return null; }
     finally { setChecking(false); }
   };
 
-  const submit = () => {
-    if (!plain(text)) { toast.warning('Please put your comments here and try again.'); return; }
-    onSubmit(text);
+  const submit = async () => {
+    const err = reviewTextError(text, 'reply');
+    if (err) { toast.warning(err); return; }
+    setSaving(true);
+    try { await onSubmit(text.trim(), receiver); } finally { setSaving(false); }
   };
 
   const ui = ai ? (STATUS_UI[ai.status] || STATUS_UI['Partially Complete']) : null;
@@ -43,12 +59,14 @@ export default function ReturnReplyModal({ show, documentNo, questionText = '', 
       footer={<><button className="btn btn-light" onClick={onClose}>Close</button>
         <button className="btn btn-outline-primary" onClick={validate} disabled={checking}>
           <i className={`fa-solid ${checking ? 'fa-spinner fa-spin' : 'fa-robot'} me-1`} />{checking ? 'Checking…' : 'Check with AI'}</button>
-        <button className="btn btn-primary" onClick={submit}><i className="fa-solid fa-paper-plane me-1" />Re-submit</button></>}>
+        <LoadingButton loading={saving} disabled={chain.loading} icon="fa-solid fa-paper-plane" onClick={submit}>Re-submit</LoadingButton></>}>
       <p className="small text-body-secondary">This NFA was returned to you. Explain the changes made before re-submitting.</p>
-      {questionText && (
-        <div className="alert alert-light border small mb-2"><strong><i className="fa-solid fa-rotate-left me-1" />Clarification raised:</strong> {plain(questionText)}</div>
+      {question && (
+        <div className="alert alert-light border small mb-2"><strong><i className="fa-solid fa-rotate-left me-1" />{chain.data?.returnedBy ? `${chain.data.returnedBy} asked:` : 'Clarification raised:'}</strong> {plain(question)}</div>
       )}
-      <RichTextEditor value={text} onChange={(v) => { setText(v); if (ai) setAi(null); }} placeholder="Please put your comments here" minHeight={160} />
+      <ReturnChainPicker chain={chain.data} loading={chain.loading} value={receiver} onChange={setReceiver} />
+      <label className="form-label mt-3" htmlFor="reply-text">Reply <span className="text-danger">*</span></label>
+      <PlainTextArea id="reply-text" value={text} onChange={(v) => { setText(v); if (ai) setAi(null); }} placeholder="Please put your comments here" minHeight={160} />
 
       {ai && (
         <div className={`alert alert-${ui.tone} mt-3 mb-0`}>

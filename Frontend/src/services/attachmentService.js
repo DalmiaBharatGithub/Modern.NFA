@@ -4,13 +4,14 @@ import { API } from './api/apiEndpoints';
 import { ok, fail, delay } from '../mocks/mockUtils';
 import * as db from '../mocks/mockDb';
 import { fileSizeMb } from '../utils/formatters';
+import { nativeApp } from '../utils/nativeApp';
 
 const mock = appConfig.useMockApi;
 let id = 9100;
 
 export const attachmentService = {
   /** Discard the user's staged (un-linked) uploads so a new NFA starts with a clean attachment tab. */
-  discardPending: () => { if (mock) { db.attachments = db.attachments.filter((a) => a.documentNo); return ok(true); } return http.delete(API.attachments.discardPending); },
+  discardPending: () => { if (mock) { db.attachments.splice(0, db.attachments.length, ...db.attachments.filter((a) => a.documentNo)); return ok(true); } return http.delete(API.attachments.discardPending); },
 
   /** Attachments for an NFA, or the current user's un-linked uploads when documentNo is empty. */
   list: (documentNo) => {
@@ -37,6 +38,7 @@ export const attachmentService = {
     let blob;
     if (mock) { await delay(200); blob = new Blob([`Demo file: ${attachment.fileName}`], { type: 'text/plain' }); }
     else blob = await http.download(API.attachments.download(attachment.id));
+    if (nativeApp.available) { await nativeApp.openFile(blob, attachment.fileName); return; }
     const url = URL.createObjectURL(blob);
     const a = Object.assign(document.createElement('a'), { href: url, download: attachment.fileName });
     document.body.appendChild(a); a.click(); a.remove();

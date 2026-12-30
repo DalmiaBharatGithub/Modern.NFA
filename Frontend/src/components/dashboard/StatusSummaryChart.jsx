@@ -30,7 +30,7 @@ export default function StatusSummaryChart({ financialYear }) {
 
   useEffect(() => {
     let alive = true;
-    logService.search({ financialYears: financialYear ? [financialYear] : [] })
+    logService.search({ financialYears: financialYear ? [financialYear] : [] }, 'DASHBOARD')
       .then((r) => { if (alive) setRows(r); })
       .catch(() => { if (alive) setRows([]); });
     return () => { alive = false; };

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-/** Searchable multi-select with chips (replaces jQuery Select2; fully offline). */
-export default function MultiSelect({ id, options = [], value = [], onChange, placeholder = 'Select…', disabled, single = false, maxChips = 3 }) {
+/** Searchable multi-select with chips (replaces jQuery Select2; fully offline). allText: shown instead of the chips while every option is checked. */
+export default function MultiSelect({ id, options = [], value = [], onChange, placeholder = 'Select…', disabled, single = false, maxChips = 3, allText, checkAllText = 'Select all', clearText = 'Clear' }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const ref = useRef(null);
@@ -20,17 +20,19 @@ export default function MultiSelect({ id, options = [], value = [], onChange, pl
     onChange(sel.has(s) ? value.filter((x) => String(x) !== s) : [...value, v]);
   };
   const chosen = options.filter((o) => sel.has(String(o.value)));
+  const all = !!allText && chosen.length === options.length;
 
   return (
     <div className={`nfa-multiselect ${disabled ? 'disabled' : ''}`} ref={ref}>
       <button type="button" id={id} className="form-select text-start nfa-ms-toggle" disabled={disabled} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        {chosen.length === 0 && <span className="text-body-secondary">{placeholder}</span>}
-        {chosen.slice(0, maxChips).map((c) => (
+        {all && <span>{allText}</span>}
+        {!all && chosen.length === 0 && <span className="text-body-secondary">{placeholder}</span>}
+        {!all && chosen.slice(0, maxChips).map((c) => (
           <span key={c.value} className="nfa-chip">{c.label}
             {!disabled && <i role="button" aria-label={`Remove ${c.label}`} className="fa-solid fa-xmark ms-1" onClick={(e) => { e.stopPropagation(); toggle(c.value); }} />}
           </span>
         ))}
-        {chosen.length > maxChips && <span className="nfa-chip nfa-chip-more">+{chosen.length - maxChips}</span>}
+        {!all && chosen.length > maxChips && <span className="nfa-chip nfa-chip-more">+{chosen.length - maxChips}</span>}
       </button>
       {open && !disabled && (
         <div className="nfa-ms-menu shadow">
@@ -39,8 +41,8 @@ export default function MultiSelect({ id, options = [], value = [], onChange, pl
           </div>
           {!single && (
             <div className="d-flex justify-content-between px-3 py-1 small border-bottom">
-              <button type="button" className="btn btn-link btn-sm p-0" onClick={() => onChange(options.map((o) => o.value))}>Select all</button>
-              <button type="button" className="btn btn-link btn-sm p-0 text-danger" onClick={() => onChange([])}>Clear</button>
+              <button type="button" className="btn btn-link btn-sm p-0" onClick={() => onChange(options.map((o) => o.value))}>{checkAllText}</button>
+              <button type="button" className="btn btn-link btn-sm p-0 text-danger" onClick={() => onChange([])}>{clearText}</button>
             </div>
           )}
           <ul className="list-unstyled mb-0 nfa-ms-list" role="listbox" aria-multiselectable={!single}>

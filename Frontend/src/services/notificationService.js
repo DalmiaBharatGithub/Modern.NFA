@@ -8,10 +8,12 @@ const mock = appConfig.useMockApi;
 
 // Small in-memory read set so the demo (mock) mode behaves like the real per-user read tracking.
 const readIds = new Set();
-const demoFeed = () => (db.documents || []).slice(0, 6).map((d, i) => ({
-  id: i + 1, documentNo: d.documentNo, proposalText: d.title, event: 'Submitted',
+const TARGETS = ['APPROVAL', 'PEER', 'SME', 'VIEW'];
+const demoFeed = () => (db.documents || []).slice(0, 4).map((d, i) => ({
+  id: i + 1, documentNo: i === 1 || i === 2 ? db.peerReviews[i === 1 ? 0 : 3].documentNo : d.documentNo, proposalText: d.title, event: 'Submitted',
   description: `${d.title} was forwarded for approval`, performedBy: d.owner || 'System',
   date: (d.createdOn || '').replace('T', ' ').slice(0, 19), status: 'Under Approval', read: readIds.has(i + 1),
+  target: TARGETS[i], screen: 'capex', questionId: i === 1 ? 1 : i === 2 ? 3 : 0, raised: false,
 }));
 
 /** Requirement 5 — notification bell feed (recent activities, per-user read/unread). */

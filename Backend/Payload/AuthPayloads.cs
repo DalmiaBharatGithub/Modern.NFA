@@ -3,6 +3,7 @@ using System.ComponentModel.DataAnnotations;
 namespace NFA.Api.Payload;
 
 /// <summary>Domain / saved-credential login (legacy nfaLogin.aspx).</summary>
+[NFA.Api.Services.RawText]
 public sealed class LoginRequest
 {
     [Required(ErrorMessage = "Please enter user name.")]
@@ -16,6 +17,7 @@ public sealed class LoginRequest
 }
 
 /// <summary>Microsoft Entra ID (Azure AD) ID token obtained by the SPA through MSAL.</summary>
+[NFA.Api.Services.RawText]
 public sealed class SsoExchangeRequest
 {
     [Required, StringLength(16000, MinimumLength = 20)]
@@ -23,6 +25,7 @@ public sealed class SsoExchangeRequest
 }
 
 /// <summary>Admin: set / reset the encrypted saved credential of a user (NFA_USER_CRED).</summary>
+[NFA.Api.Services.RawText]
 public sealed class SetCredentialRequest
 {
     [Required, StringLength(100, MinimumLength = 2)]

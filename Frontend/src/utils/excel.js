@@ -47,7 +47,7 @@ export const ROUTING_COLUMNS = [
   { key: 'routingId', header: 'Routing ID', width: 12, mandatory: false },
   { key: 'business', header: 'Business *', width: 26, mandatory: true },
   { key: 'operatingUnit', header: 'Operating Unit *', width: 30, mandatory: true },
-  { key: 'prGroup', header: 'PR Group *', width: 28, mandatory: true },
+  { key: 'prGroup', header: 'Department *', width: 28, mandatory: true },
   { key: 'documentType', header: 'Document Type *', width: 30, mandatory: true },
   { key: 'line', header: 'Line', width: 26, mandatory: false },
   { key: 'budget', header: 'Budgeted / Unbudgeted *', width: 22, mandatory: true },
@@ -75,17 +75,17 @@ export async function downloadRoutingTemplate(ref, { rows = [], fileName = 'Rele
     'RELEASE STRATEGY UPLOAD – how to fill this file',
     '',
     `1. Fill the "${ROUTING_SHEET}" sheet: one row per approval level. Columns with * (red heading) are mandatory.`,
-    '2. All rows with the same Business, Operating Unit, PR Group, Document Type, Line and Budgeted / Unbudgeted form ONE release strategy.',
+    '2. All rows with the same Business, Operating Unit, Department, Document Type, Line and Budgeted / Unbudgeted form ONE release strategy.',
     '3. Levels of a strategy must be 1, 2, 3 … without gaps; the same approver may appear only once in a strategy.',
     '4. Pick values from the dropdowns (format "code - name"). Typing only the code also works; for the approver the employee code or e-mail also works.',
-    '5. Routing ID: leave EMPTY for a new release strategy. When it is filled (as in the file downloaded from the search list), the levels of that saved strategy are REPLACED by the rows of this file; its Business, OU, PR Group, Document Type, Line and Budget cannot be changed.',
+    '5. Routing ID: leave EMPTY for a new release strategy. When it is filled (as in the file downloaded from the search list), the levels of that saved strategy are REPLACED by the rows of this file; its Business, OU, Department, Document Type, Line and Budget cannot be changed.',
     '6. Line is optional. When given, it must be a line of the selected Operating Unit (see the "Lines" sheet).',
     '7. Approver must be an OU approver or unit approver of the selected Operating Unit, or a universal approver (see the "Approvers" sheet).',
     '8. DoA Limit is in Rs. Lacs (0 or more). Leave empty for 0.',
     '9. A row without Routing ID for a combination that already has a release strategy is refused – enter that Routing ID to change it.',
     '10. Strategies whose rows are unchanged are skipped; to remove a level of a saved strategy, delete its row and renumber the levels.',
     ref.lineSpecificRouting ? '11. Line-specific routing is ON: each line of an OU can have its own strategy.'
-      : '11. Line-specific routing is OFF: one strategy per Business / OU / PR Group / Document Type / Budget; the line is stored with it.',
+      : '11. New strategies: one per Business / OU / Department / Document Type / Budget. For another line use Copy Release Strategy. Saved strategies of several lines can be changed here with their Routing ID.',
     '',
     'Upload: Release Strategy screen → Upload Excel. Every row is checked first and the errors are listed with row number and column.',
     'Nothing is saved until the whole file is correct and you confirm; then all strategies are saved together.',
@@ -103,7 +103,7 @@ export async function downloadRoutingTemplate(ref, { rows = [], fileName = 'Rele
   const bizName = Object.fromEntries(ref.businesses.map((b) => [b.code, b.name]));
   const nB = refSheet('Businesses', ['Business (pick)', 'Code'], ref.businesses.map((b) => [opt(b.code, b.name), b.code]));
   const nO = refSheet('Operating Units', ['Operating Unit (pick)', 'Code', 'Business'], ref.operatingUnits.map((o) => [opt(o.code, o.name), o.code, bizName[o.businessId] || o.businessId]));
-  const nP = refSheet('PR Groups', ['PR Group (pick)', 'Code'], ref.prGroups.map((p) => [opt(p.code, p.name), p.code]));
+  const nP = refSheet('Departments', ['Department (pick)', 'Code'], ref.prGroups.map((p) => [opt(p.code, p.name), p.code]));
   const nD = refSheet('Document Types', ['Document Type (pick)', 'Code'], ref.documentTypes.map((d) => [opt(d.code, d.name), d.code]));
   const nL = refSheet('Lines', ['Line (pick)', 'Code', 'Operating Unit'], ref.lines.map((l) => [opt(l.code, l.name), l.code, ouName[l.ouId] || l.ouId]));
   const nBd = refSheet('Budgets', ['Budgeted / Unbudgeted (pick)', 'Code'], ref.budgets.map((b) => [opt(b.code, b.name), b.code]));
@@ -117,7 +117,7 @@ export async function downloadRoutingTemplate(ref, { rows = [], fileName = 'Rele
   styleHeader(ws.getRow(1), ROUTING_COLUMNS.map((c, i) => (c.mandatory ? i + 1 : 0)));
   const list = (sheet, n) => ({ type: 'list', allowBlank: true, formulae: [`'${sheet}'!$A$2:$A$${n}`], showErrorMessage: false });
   const rules = [{ type: 'whole', operator: 'greaterThan', formulae: [0], allowBlank: true, showErrorMessage: true, errorTitle: 'Routing ID', error: 'Leave empty for a new strategy, or keep the Routing ID of the downloaded list.' },
-    list('Businesses', nB), list('Operating Units', nO), list('PR Groups', nP), list('Document Types', nD), list('Lines', nL), list('Budgets', nBd),
+    list('Businesses', nB), list('Operating Units', nO), list('Departments', nP), list('Document Types', nD), list('Lines', nL), list('Budgets', nBd),
     { type: 'whole', operator: 'greaterThan', formulae: [0], allowBlank: true, showErrorMessage: true, errorTitle: 'Level', error: 'Level must be a whole number (1, 2, 3 …).' },
     list('Approvers', nA),
     { type: 'decimal', operator: 'greaterThanOrEqual', formulae: [0], allowBlank: true, showErrorMessage: true, errorTitle: 'DoA Limit', error: 'DoA limit must be 0 or more (Rs. Lacs).' }];
@@ -129,7 +129,7 @@ export async function downloadRoutingTemplate(ref, { rows = [], fileName = 'Rele
   const last = Math.max(1001, rows.length + 501);
   for (let r = 2; r <= last; r += 1) rules.forEach((v, i) => { ws.getCell(r, i + 1).dataValidation = v; });
   if (rows.length) ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: ROUTING_COLUMNS.length } };
-  ws.getCell('A1').note = 'Rows with the same Business, OU, PR Group, Document Type, Line and Budget form one release strategy.';
+  ws.getCell('A1').note = 'Rows with the same Business, OU, Department, Document Type, Line and Budget form one release strategy.';
 
   wb.views = [{ activeTab: wb.worksheets.indexOf(ws) }];
   download(await wb.xlsx.writeBuffer(), `${fileName}_${stamp()}.xlsx`);
@@ -152,14 +152,22 @@ export async function readRoutingUpload(file) {
   if (file.size > 10 * 1024 * 1024) return { rows: [], problems: ['The file is larger than 10 MB.'] };
   const ExcelJS = await load();
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(await file.arrayBuffer());
+  let data;
+  try { data = await file.arrayBuffer(); } catch { return { rows: [], problems: ['The browser cannot read the file. It was changed or moved after it was chosen. Please choose it again.'] }; }
+  const head = new Uint8Array(data.slice(0, 4));
+  // An .xlsx file is a ZIP file (PK). Excel stores files with a password or a sensitivity label (encryption) in another format.
+  if (head[0] === 0xD0 && head[1] === 0xCF) return { rows: [], problems: ['The file is protected by a password or an encrypting sensitivity label, so it cannot be read. Save a copy without protection and upload the copy.'] };
+  if (head[0] !== 0x50 || head[1] !== 0x4B) return { rows: [], problems: ['This is not an Excel workbook (.xlsx). Please use the downloaded template.'] };
+  try { await wb.xlsx.load(data); }
+  catch (e) { return { rows: [], problems: [`The Excel file cannot be read (${e?.message || 'unknown format'}). Copy the rows into a new blank template and upload that file.`] }; }
   const ws = wb.getWorksheet(ROUTING_SHEET) || wb.worksheets[0];
   if (!ws) return { rows: [], problems: ['The file has no sheets.'] };
 
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
   const header = {};
   ws.getRow(1).eachCell((c, i) => { header[norm(cellText(c.value))] = i; });
-  const colOf = (c) => header[norm(c.header)];
+  // Files downloaded before the PR group was replaced have the old column title.
+  const colOf = (c) => header[norm(c.header)] ?? (c.key === 'prGroup' ? header.prgroup : undefined);
   const missing = ROUTING_COLUMNS.filter((c) => c.mandatory && !colOf(c)).map((c) => c.header.replace(' *', ''));
   if (missing.length) return { rows: [], problems: [`Column(s) not found in row 1: ${missing.join(', ')}. Use the downloaded template.`] };
 

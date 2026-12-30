@@ -9,7 +9,7 @@ import { useToast } from '../../context/ToastContext';
  * Approval matrix picker (Site.Master custom_Approver / nfaApproval customApprover).
  * Selected order = approval level. Returns [{ ID, LVL, DOC }] exactly like legacy createJSON().
  */
-export default function CustomApproverModal({ show, onClose, title = 'Select Approval Matrix (Custom NFA)', loadCandidates, docType, onConfirm }) {
+export default function CustomApproverModal({ show, onClose, title = 'Select Approval Matrix (Custom Document)', loadCandidates, docType, onConfirm }) {
   const toast = useToast();
   const [candidates, setCandidates] = useState([]);
   const [selected, setSelected] = useState([]);

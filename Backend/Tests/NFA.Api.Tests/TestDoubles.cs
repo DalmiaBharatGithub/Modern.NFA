@@ -65,6 +65,13 @@ internal sealed class FakeRefreshStore : IRefreshTokenStore
         return Task.FromResult<(long, string)?>((r.UserId, r.Method));
     }
     public Task RevokeAsync(string hash, CancellationToken ct) { if (Rows.TryGetValue(hash, out var r)) Rows[hash] = r with { Revoked = true }; return Task.CompletedTask; }
+    public async Task<long?> RevokeReusedAsync(string hash, CancellationToken ct)
+    {
+        if (!Rows.TryGetValue(hash, out var r) || !r.Revoked) return null;
+        await RevokeAllAsync(r.UserId, ct);
+        return r.UserId;
+    }
+    public Task RevokeAllAsync(long userId, CancellationToken ct) { foreach (var k in Rows.Keys.ToList()) if (Rows[k].UserId == userId) Rows[k] = Rows[k] with { Revoked = true }; return Task.CompletedTask; }
 }
 
 internal sealed class CapturingLogQueue : IApplicationLogQueue

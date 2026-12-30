@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import Modal from '../common/Modal';
 import SafeHtml from '../common/SafeHtml';
+import PlainText from '../common/PlainText';
+import ClarificationTab from './ClarificationTab';
 import { LoadingBlock } from '../common/Loader';
 import { nfaService } from '../../services/nfaService';
 import { attachmentService } from '../../services/attachmentService';
@@ -57,17 +59,17 @@ export default function ReportPreviewModal({ documentNo, onClose }) {
   const [data, setData] = useState(null);
   const [files, setFiles] = useState([]);
   const [approvals, setApprovals] = useState([]);
-  const [clarifications, setClarifications] = useState([]);
+  const [returnLog, setReturnLog] = useState([]);
   const [collaborations, setCollaborations] = useState([]);
 
   useEffect(() => {
     if (!documentNo) return;
-    setData(null); setFiles([]); setApprovals([]); setClarifications([]); setCollaborations([]);
+    setData(null); setFiles([]); setApprovals([]); setReturnLog([]); setCollaborations([]);
     // The report is essential; the workflow sections are best-effort so a missing one never blocks the preview.
     nfaService.report(documentNo).then(setData).catch((e) => toast.error(e));
     attachmentService.list(documentNo).then(setFiles).catch(() => {});
     nfaService.approvals(documentNo).then(setApprovals).catch(() => {});
-    nfaService.clarifications(documentNo).then(setClarifications).catch(() => {});
+    nfaService.returnLog(documentNo).then(setReturnLog).catch(() => {});
     nfaService.collaborations(documentNo).then(setCollaborations).catch(() => {});
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [documentNo]);
@@ -87,9 +89,9 @@ export default function ReportPreviewModal({ documentNo, onClose }) {
 
   const threads = (list) => list.map((t, i) => (
     <div className="nfa-print-thread" key={i}>
-      <div className="nfa-print-thread-q"><strong>{t.initiatedBy || '—'}</strong>{t.initiatedOn ? <span className="text-body-secondary small ms-2">{formatDate(t.initiatedOn)}</span> : null}<div>{t.comment || '—'}</div></div>
+      <div className="nfa-print-thread-q"><strong>{t.initiatedBy || '—'}</strong>{t.initiatedOn ? <span className="text-body-secondary small ms-2">{formatDate(t.initiatedOn)}</span> : null}<PlainText text={t.comment || '—'} /></div>
       {(t.reply || t.repliedBy) && (
-        <div className="nfa-print-thread-a"><strong>↳ {t.repliedBy || '—'}</strong>{t.repliedOn ? <span className="text-body-secondary small ms-2">{formatDate(t.repliedOn)}</span> : null}<div>{t.reply || '—'}</div></div>
+        <div className="nfa-print-thread-a"><strong>↳ {t.repliedBy || '—'}</strong>{t.repliedOn ? <span className="text-body-secondary small ms-2">{formatDate(t.repliedOn)}</span> : null}<PlainText text={t.reply || '—'} /></div>
       )}
     </div>
   ));
@@ -122,8 +124,8 @@ export default function ReportPreviewModal({ documentNo, onClose }) {
             </table>
           </Section>
 
-          <Section title="Clarifications &amp; Responses" icon="fa-solid fa-comments" when={clarifications.length > 0}>
-            {threads(clarifications)}
+          <Section title="Clarifications &amp; Responses" icon="fa-solid fa-comments" when={returnLog.length > 0}>
+            <ClarificationTab rows={returnLog} compact />
           </Section>
 
           <Section title="Collaboration / Reviewer Comments" icon="fa-solid fa-users" when={collaborations.length > 0}>
@@ -141,7 +143,7 @@ export default function ReportPreviewModal({ documentNo, onClose }) {
                     <td className="text-center">{(() => { const s = statusIcon(a.status); return <i className={`${s.icon} text-${s.tone}`} title={s.label} aria-label={s.label} />; })()}</td>
                     <td>{a.receivedOn ? formatDate(a.receivedOn) : '—'}</td>
                     <td>{a.actionOn ? formatDate(a.actionOn) : '—'}</td>
-                    <td>{a.comments || '—'}</td>
+                    <td><PlainText text={a.comments || '—'} /></td>
                   </tr>
                 ))}
               </tbody>

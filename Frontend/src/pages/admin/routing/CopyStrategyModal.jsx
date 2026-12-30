@@ -10,7 +10,7 @@ import { sanitizeNumber } from '../../../utils/validators';
 
 /**
  * Copy Release Strategy (Module 4.4): the source is shown and only read. The user picks the target combination
- * (business, OU, PR group, document type, line, budget), reviews the copied levels and saves a NEW strategy (new routing ID).
+ * (business, OU, department, document type, line, budget), reviews the copied levels and saves a NEW strategy (new routing ID).
  * The API refuses a target combination that already exists and approvers that are not valid for the target OU.
  */
 export default function CopyStrategyModal({ source, lookups, onClose, onCopied }) {
@@ -48,7 +48,7 @@ export default function CopyStrategyModal({ source, lookups, onClose, onCopied }
     && String(t.lineId || '') === String(source.header.lineId || '');
 
   const save = async () => {
-    if (!['businessId', 'ouId', 'prgId', 'docType', 'budget'].every((k) => Number(t[k]))) { toast.warning('Please select business, OU, PR group, document type and budget.'); return; }
+    if (!['businessId', 'ouId', 'prgId', 'docType', 'budget'].every((k) => Number(t[k]))) { toast.warning('Please select business, OU, department, document type and budget.'); return; }
     if (sameAsSource) { toast.warning('Choose a different target combination – this one is the source strategy.'); return; }
     if (!levels.length) { toast.warning('Please keep at least one approval level.'); return; }
     if (levels.some((l) => !Number(l.approverId))) { toast.warning('Please select an approver for every level.'); return; }
@@ -77,7 +77,7 @@ export default function CopyStrategyModal({ source, lookups, onClose, onCopied }
       <div className="row g-3 mb-3">
         <div className="col-12 col-sm-6 col-xl-4"><FormField label="Business" required><SelectInput value={t.businessId} onChange={setHead('businessId')} options={opts(lookups.businesses)} placeholder="SELECT" /></FormField></div>
         <div className="col-12 col-sm-6 col-xl-4"><FormField label="OU" required><SelectInput value={t.ouId} onChange={setHead('ouId')} options={ous} placeholder="SELECT" /></FormField></div>
-        <div className="col-12 col-sm-6 col-xl-4"><FormField label="PR Group" required><SelectInput value={t.prgId} onChange={setHead('prgId')} options={opts(lookups.depts)} placeholder="SELECT" /></FormField></div>
+        <div className="col-12 col-sm-6 col-xl-4"><FormField label="Department" required><SelectInput value={t.prgId} onChange={setHead('prgId')} options={opts(lookups.depts)} placeholder="SELECT" /></FormField></div>
         <div className="col-12 col-sm-6 col-xl-4"><FormField label="Document Type" required><SelectInput value={t.docType} onChange={setHead('docType')} options={opts(lookups.docTypes)} placeholder="SELECT" /></FormField></div>
         <div className="col-12 col-sm-6 col-xl-4"><FormField label="Line"><SelectInput value={t.lineId} onChange={setHead('lineId')} options={lines} placeholder={lines.length ? 'No line' : 'No lines for this OU'} /></FormField></div>
         <div className="col-12 col-sm-6 col-xl-4"><FormField label="Budgeted / Non-Budgeted" required><SelectInput value={t.budget} onChange={setHead('budget')} options={opts(lookups.budgets)} placeholder="SELECT" /></FormField></div>

@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import basicSsl from '@vitejs/plugin-basic-ssl';
 import { readFileSync } from 'fs';
+import { fileURLToPath } from 'url';
 
 // App version (from package.json) — shown on the login page and the top bar next to the environment label.
 const APP_VERSION = JSON.parse(readFileSync('./package.json', 'utf-8')).version;
@@ -19,8 +20,11 @@ const versionFile = () => ({
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
     const env = loadEnv(mode, process.cwd(), '');
+    const mobileApp = env.VITE_APP_TARGET === 'android';   // npm run build:app
     return {
         plugins: [react(), versionFile(), basicSsl()],
+        // The Android app contains its three pages only.
+        resolve: { alias: mobileApp ? [{ find: /^\.\/routes\/AppRoutes$/, replacement: fileURLToPath(new URL('./src/routes/MobileRoutes.jsx', import.meta.url)) }] : [] },
         define: { __APP_BUILD__: JSON.stringify(BUILD_STAMP), __APP_VERSION__: JSON.stringify(APP_VERSION) },
         // Base path: '/' for site root, or e.g. '/nfa/' when hosted as an IIS virtual application.
         base: env.VITE_BASE_PATH || '/',
@@ -41,7 +45,7 @@ export default defineConfig(({ mode }) => {
         preview: { port: 4173 },
         build: {
             outDir: 'dist',
-            sourcemap: mode !== 'production',
+            sourcemap: mode !== 'production' && !mobileApp,
             chunkSizeWarningLimit: 900,
             rollupOptions: {
                 output: {

@@ -64,13 +64,13 @@ public sealed class AttachmentService(IDbExecutor db, INfaDocumentService docume
         if (kind == AttachmentType.Attachment && !string.IsNullOrWhiteSpace(documentNo) && !documentNo.Equals("new", StringComparison.OrdinalIgnoreCase))
         {
             var m = await queries.MasterAsync(documentNo, ct) ?? throw new NotFoundException($"NFA# {documentNo} was not found.");
-            if (m.UserId != user.UserId) throw new ForbiddenException("Only the initiator can attach files to this NFA.");
-            // Attachments are frozen while the NFA is in approval, EXCEPT when it has been returned to this
-            // user (returned document being revised before resubmission).
-            if (m.Status != DocStatus.Draft && Convert.ToInt32(await db.ExecuteScalarAsync(
+            // Attachments are frozen while the NFA is in approval, EXCEPT for the user it has been returned to: the initiator before
+            // the resubmission, or an approver before the re-approval.
+            var returnedToMe = Convert.ToInt32(await db.ExecuteScalarAsync(
                     "SELECT CASE WHEN EXISTS (SELECT 1 FROM NFA_FOR_APPROVAL WHERE NFA_DOCUMENT_NO = @Doc AND NFA_APPROVER_ID = @Uid AND NFA_ACTION_FLAG = 1 AND NFA_CHANGE_MODE > 0) THEN 1 ELSE 0 END",
-                    new { Doc = documentNo, Uid = user.UserId }, ct: ct) ?? 0) == 0)
-                throw new ConflictException("Attachments cannot be changed once the NFA is in approval.");
+                    new { Doc = documentNo, Uid = user.UserId }, ct: ct) ?? 0) == 1;
+            if (m.UserId != user.UserId && !returnedToMe) throw new ForbiddenException("Only the initiator can attach files to this NFA.");
+            if (m.Status != DocStatus.Draft && !returnedToMe) throw new ConflictException("Attachments cannot be changed once the NFA is in approval.");
             target = documentNo;
         }
 
@@ -111,7 +111,8 @@ public sealed class AttachmentService(IDbExecutor db, INfaDocumentService docume
             new { Id = id }, ct: ct);
         if (row.Name is null) throw new NotFoundException("Attachment not found.");
         var mine = row.Owner.Equals(user.UserName, StringComparison.OrdinalIgnoreCase);
-        if (!mine && (row.Doc.Trim().Length <= 1 || !await documents.CanReadAsync(user, row.Doc, ct)))
+        // CR_LOGIN holds the display name, which two people can share: it decides only for files that are not linked to an NFA yet.
+        if (row.Doc.Trim().Length <= 1 ? !mine : !await documents.CanReadAsync(user, row.Doc, ct))
             throw new ForbiddenException("You are not authorised to download this file.");
         var ext = Path.GetExtension(row.Name).TrimStart('.').ToLowerInvariant();
         return (row.Bytes, _opt.AllowedExtensions.Contains(ext) ? ContentType(ext) : "application/octet-stream", row.Name);
@@ -125,6 +126,7 @@ public sealed class AttachmentService(IDbExecutor db, INfaDocumentService docume
         if (!row.Owner.Equals(user.UserName, StringComparison.OrdinalIgnoreCase)) throw new ForbiddenException("Only the user who uploaded the file can delete it.");
         if (row.Doc.Trim().Length > 1)
         {
+            if (!await documents.CanReadAsync(user, row.Doc, ct)) throw new ForbiddenException("You are not authorised to change the attachments of this NFA.");
             var m = await queries.MasterAsync(row.Doc, ct);
             if (m is not null && m.Status != DocStatus.Draft && Convert.ToInt32(await db.ExecuteScalarAsync(
                     "SELECT CASE WHEN EXISTS (SELECT 1 FROM NFA_FOR_APPROVAL WHERE NFA_DOCUMENT_NO = @Doc AND NFA_APPROVER_ID = @Uid AND NFA_ACTION_FLAG = 1 AND NFA_CHANGE_MODE > 0) THEN 1 ELSE 0 END",

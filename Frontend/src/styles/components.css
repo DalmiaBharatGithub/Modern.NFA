@@ -57,12 +57,15 @@ button.nfa-stat:hover { border-color: var(--accent-line); background: var(--surf
 .tag-accent { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-line); }
 .tag-amber { background: var(--amber-soft); color: var(--amber-text); border-color: var(--amber-line); }
 .tag-green { background: var(--green-soft); color: var(--green-text); border-color: var(--green-line); }
-.nfa-level { display: inline-grid; place-items: center; min-width: 30px; height: 22px; padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-line); font: 600 11px/1 var(--font); }
+.nfa-level { display: inline-grid; place-items: center; white-space: nowrap; min-width: 30px; height: 22px; padding: 0 6px; border-radius: 4px; background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-line); font: 600 11px/1 var(--font); }
 
 /* Tables (.tbl) – become cards under 768px */
 .nfa-table-wrap { width: 100%; }
 .nfa-table-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 12px 14px; }
 .nfa-table-search { max-width: 340px; flex: 1 1 220px; }
+.nfa-table-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1 1 auto; justify-content: flex-start; }
+.nfa-table-filters .nfa-table-search { flex: 0 1 230px; min-width: 150px; }
+.nfa-table-filters .form-select { flex: 0 1 200px; width: auto; min-width: 130px; }
 .nfa-table-search .input-group-text { background: var(--surface); }
 .nfa-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; margin: 0; }
 .nfa-table thead th { position: sticky; top: 0; z-index: 2; background: var(--surface-2); text-align: left; font: 600 11px/1.2 var(--font-cond); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; user-select: none; }
@@ -70,6 +73,11 @@ button.nfa-stat:hover { border-color: var(--accent-line); background: var(--surf
 .nfa-table thead th[aria-sort] { color: var(--accent-text); }
 .nfa-table td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; background: var(--surface); color: var(--ink); }
 .nfa-table tbody tr:hover td { background: var(--surface-2); }
+@media (min-width: 992px) { .nfa-table-filters { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; } }
+.nfa-table tbody tr.nfa-clickable { cursor: pointer; }
+.nfa-table tbody tr.nfa-selected td { background: var(--accent-soft); }
+.nfa-table tbody tr.nfa-has-detail td { border-bottom: 0; }
+.nfa-table tbody tr.nfa-detail-row td { padding-top: 0; }
 .table > :not(caption) > * > * { box-shadow: none; }
 .nfa-table-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .table-responsive { border-top: 1px solid var(--line); }
@@ -81,6 +89,9 @@ button.nfa-stat:hover { border-color: var(--accent-line); background: var(--surf
   .nfa-table td::before { content: attr(data-label); font: 600 10px/1.6 var(--font-cond); letter-spacing: .07em; text-transform: uppercase; color: var(--muted); text-align: left; flex-shrink: 0; }
   .nfa-table td[data-label=""]::before { content: none; }
   .nfa-table td.hide-mobile { display: none; }
+  .nfa-table tr.nfa-has-detail { margin-bottom: 0; border-bottom: 0; border-radius: 8px 8px 0 0; }
+  .nfa-table tr.nfa-detail-row { margin-top: 0; border-top: 0; border-radius: 0 0 8px 8px; }
+  .nfa-table tr.nfa-detail-row td { text-align: left !important; }
   .table-responsive { overflow-x: visible; }
 }
 
@@ -130,8 +141,8 @@ button.nfa-stat:hover { border-color: var(--accent-line); background: var(--surf
 .nfa-tabs .nav-link:hover { color: var(--accent-text); }
 .nfa-tabs .nav-link.active { color: var(--accent-text); border-bottom-color: var(--accent-text); font-weight: 600; }
 .nfa-tabs .nav-link.active i { color: var(--accent-text); }
-.nfa-tabs .badge { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--sunken) !important; color: var(--ink-2); line-height: 17px; }
-.nfa-tabs .nav-link.active .badge { background: var(--accent-soft) !important; color: var(--accent-text); }
+.nfa-tabs .badge { font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--sunken) !important; color: var(--ink-2) !important; line-height: 17px; }
+.nfa-tabs .nav-link.active .badge { background: var(--accent-soft) !important; color: var(--accent-text) !important; }
 
 /* Segmented control – reference .seg */
 .nfa-segment { display: inline-flex; max-width: 100%; overflow-x: auto; border: 1px solid var(--line-2); border-radius: 8px; background: var(--surface); align-self: flex-start; }
@@ -191,3 +202,42 @@ button.nfa-stat:hover { border-color: var(--accent-line); background: var(--surf
 .list-group-item-action:hover { background: var(--accent-soft); }
 .nfa-filter-card .card-header { font-weight: 600; }
 .dropdown-header { font-size: var(--fs-xs); }
+
+/* Plain-text display and entry (no HTML in user-entered content) */
+.nfa-plain-text { white-space: pre-line; overflow-wrap: anywhere; }
+.nfa-plain-area { resize: vertical; line-height: 1.5; }
+
+/* Clarification tab – steps of the Return Log */
+.nfa-returnlog-steps { list-style: none; margin: 0; padding: 0; }
+.nfa-returnlog-steps li { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.nfa-returnlog-steps li > i { width: 18px; margin-top: 3px; text-align: center; }
+.nfa-returnlog-steps li > div { min-width: 0; }
+
+/* Rules screen */
+.nfa-rule-items { display: flex; flex-wrap: wrap; gap: 4px; }
+.nfa-access-table th, .nfa-access-table td { text-align: center; vertical-align: middle; }
+.nfa-access-table th:first-child, .nfa-access-table td:first-child { text-align: left; }
+
+/* Return chain with the choice of the receiver */
+.nfa-chain-step { display: flex; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; cursor: pointer; }
+.nfa-chain-step.active { border-color: var(--bs-primary); background: var(--bs-primary-bg-subtle); }
+.nfa-chain-body { min-width: 0; display: block; }
+
+/* Permission tree (Authorisation, Rules) */
+.nfa-auth-l2 { padding-left: 1.4rem; }
+.nfa-auth-l3 { padding-left: 3rem; }
+.nfa-perm-tree { columns: 2; column-gap: 1rem; }
+.nfa-perm-menu { break-inside: avoid; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+.nfa-perm-menu .form-check { margin-bottom: 2px; }
+.nfa-perm-sub { padding-left: 1.4rem; }
+.nfa-perm-menu.is-off { opacity: .6; }
+@media (max-width: 767.98px) { .nfa-perm-tree { columns: 1; } .nfa-auth-l2, .nfa-auth-l3 { padding-left: 0; } }
+
+/* Scheduler: steps of a run */
+.nfa-run-steps { list-style: none; margin: 10px 0 0; padding: 0; }
+.nfa-run-steps li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; padding: 4px 0; font-size: .85rem; }
+.nfa-run-steps li > i { width: 18px; text-align: center; }
+.nfa-run-steps .t { margin-left: auto; white-space: nowrap; }
+
+/* SQL statements and API requests of a job */
+.nfa-code { margin: 0 0 8px; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; line-height: 1.5; border: 1px solid var(--line); border-radius: 6px; background: var(--bs-tertiary-bg, #f5f7fa); }

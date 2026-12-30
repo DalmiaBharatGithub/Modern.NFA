@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import Sidebar from '../components/layout/Sidebar';
 import Topbar from '../components/layout/Topbar';
@@ -6,16 +6,20 @@ import Modal from '../components/common/Modal';
 import NafaChat from '../components/nafa/NafaChat';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../context/ConfirmContext';
+import { useToast } from '../context/ToastContext';
 import { useIdleTimeout } from '../hooks/useIdleTimeout';
 import { dashboardService } from '../services/dashboardService';
 import { peerReviewService } from '../services/peerReviewService';
 import { notificationService } from '../services/notificationService';
+import { CHANGED_EVENT, listenForChanges } from '../services/notificationStream';
 import { appConfig } from '../config/appConfig';
 import { ROUTES } from '../routes/routePaths';
+import { noticeTitle, notificationTarget } from '../routes/documentLinks';
 
 export default function MainLayout() {
   const { logout } = useAuth();
   const confirm = useConfirm();
+  const toast = useToast();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('nfa.sidebar') === 'collapsed');
@@ -26,24 +30,54 @@ export default function MainLayout() {
   const [unreadCount, setUnreadCount] = useState(0);
 
   useEffect(() => { setMobileOpen(false); }, [pathname]);
-  useEffect(() => {
+  const loadCounts = useCallback(() => {
     // Sidebar badges (NFA Approval count, peer reviews) stay as they were.
     dashboardService.pendingByType().then((p) => setBadges((b) => ({ ...b, pending: p.reduce((s, x) => s + x.count, 0) }))).catch(() => {});
-    peerReviewService.mine(0).then((r) => setBadges((b) => ({ ...b, reviews: r.length }))).catch(() => {});
+    peerReviewService.mine(0, { kind: 0 }).then((r) => setBadges((b) => ({ ...b, reviews: r.length }))).catch(() => {});
+    peerReviewService.mine(0, { kind: 1 }).then((r) => setBadges((b) => ({ ...b, smeReviews: r.length }))).catch(() => {});
     // Requirement 5 — bell unread count.
     notificationService.unreadCount().then(setUnreadCount).catch(() => {});
-  }, [pathname]);
-
-  // Load the unread feed when the bell is opened, then clear the badge (viewing = read).
-  const onBellOpen = useCallback(() => {
-    notificationService.feed(20, true).then((list) => {
-      setNotifications(list);
-      if (list.length) { notificationService.markAllRead().then(() => setUnreadCount(0)).catch(() => {}); }
-    }).catch(() => {});
   }, []);
-  const onNotificationClick = useCallback((n) => {
-    notificationService.markRead([n.id]).catch(() => {});
-    navigate(`${ROUTES.COMPOSE}?doc=${encodeURIComponent(n.documentNo)}&mode=view`);
+  useEffect(() => { loadCounts(); }, [pathname, loadCounts]);
+
+  // Real time: the server signals a new activity, the bell and the badges are read at once and new entries are shown as a message.
+  const lastSeen = useRef(null);
+  useEffect(() => {
+    let live = true; let timer = null;
+    const refresh = () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {   // several signals in a row are read once
+        try {
+          const list = await notificationService.feed(30, true);
+          if (!live) return;
+          setNotifications(list);
+          const newest = list.reduce((m, n) => Math.max(m, Number(n.id) || 0), lastSeen.current ?? 0);
+          const fresh = lastSeen.current === null ? [] : list.filter((n) => Number(n.id) > lastSeen.current);
+          lastSeen.current = newest;
+          fresh.slice(0, 3).forEach((n) => toast.info(`${n.documentNo} · ${n.performedBy}`, { title: noticeTitle(n), duration: 8000 }));
+          if (fresh.length > 3) toast.info(`${fresh.length - 3} more in the bell list.`, { title: 'New notifications' });
+        } catch { /* the next signal or page change tries again */ }
+        if (!live) return;
+        loadCounts();
+        window.dispatchEvent(new CustomEvent(CHANGED_EVENT));
+      }, 300);
+    };
+    refresh();
+    const stop = listenForChanges(refresh);
+    return () => { live = false; clearTimeout(timer); stop(); };
+  }, [loadCounts, toast]);
+
+  // Opening the bell only loads the unread list; a notification leaves it when it is clicked (or with "Mark all read").
+  const onBellOpen = useCallback(() => {
+    notificationService.feed(30, true).then(setNotifications).catch(() => {});
+    notificationService.unreadCount().then(setUnreadCount).catch(() => {});
+  }, []);
+  const onNotificationClick = useCallback(async (n) => {
+    setNotifications((list) => list.filter((x) => x.id !== n.id));
+    setUnreadCount((c) => Math.max(0, c - 1));
+    // Saved before the page changes, because the page change reads the unread count again.
+    await notificationService.markRead([n.id]).catch(() => {});
+    navigate(notificationTarget(n));
   }, [navigate]);
   const onMarkAllRead = useCallback(() => {
     notificationService.markAllRead().then(() => { setNotifications([]); setUnreadCount(0); }).catch(() => {});

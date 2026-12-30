@@ -2,19 +2,24 @@ using System.Diagnostics;
 using Microsoft.Extensions.Options;
 using NFA.Api.Interfaces;
 using NFA.Api.Models;
+using NFA.Api.Services.Scheduler;
 
 namespace NFA.Api.Services;
 
 /// <summary>
 /// HR4U MySQL employee_master -> MSSQL copy (EmployeeMaster:MirrorTable).
-/// Pulls rows with updated_on &gt; CURRENT_DATE - LookbackDays, plus every employee code not yet present in the MSSQL copy.
+/// Pulls rows with updated_on &gt; CURRENT_DATE - LookbackDays, plus every employee code not yet present in the MSSQL copy;
+/// with the first run after a start and once in FullReadHours all rows.
+/// Only active employees with a dalmiabharat / dalmiacement e-mail address are added (<see cref="EmployeeEligibility"/>).
+/// Then NFA_USER_MASTER is updated from the copy (<see cref="EmployeeUserSyncService"/>).
 /// </summary>
 public sealed class EmployeeSyncService(
-    IEmployeeMasterSource source, IEmployeeMirrorStore mirror, IOptions<EmployeeMasterOptions> options,
+    IEmployeeMasterSource source, IEmployeeMirrorStore mirror, IEmployeeUserSyncService users, IOptions<EmployeeMasterOptions> options,
     ILogger<EmployeeSyncService> logger) : IEmployeeSyncService
 {
     // One full sync at a time per process.
     private static readonly SemaphoreSlim Gate = new(1, 1);
+    private static DateTime _lastFullRead = DateTime.MinValue;
 
     public async Task<EmployeeSyncResult> SyncAsync(CancellationToken ct)
     {
@@ -22,7 +27,9 @@ public sealed class EmployeeSyncService(
         try
         {
             var sw = Stopwatch.StartNew();
-            var changed = await source.GetChangedAsync(options.Value.LookbackDays, ct);
+            JobProgress.Step(SchedulerTasks.ReadHr4u);
+            var full = options.Value.FullReadHours > 0 && DateTime.UtcNow - _lastFullRead >= TimeSpan.FromHours(options.Value.FullReadHours);
+            var changed = full ? await source.GetAllAsync(ct) : await source.GetChangedAsync(options.Value.LookbackDays, ct);
 
             var present = await mirror.GetCodesAsync(ct);
             var pulled = changed.Select(r => r.EmployeeCode).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -31,12 +38,22 @@ public sealed class EmployeeSyncService(
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
             var added = missing.Count > 0 ? await source.GetByCodesAsync(missing, ct) : [];
 
-            var rows = changed.Concat(added).ToList();
-            var (inserted, updated) = await mirror.UpsertAsync(rows, ct);
-            var result = new EmployeeSyncResult(rows.Count, inserted, updated, sw.Elapsed);
-            logger.LogInformation("HR4U sync: pulled {Pulled} (changed {Changed}, missing {Missing}), inserted {Inserted}, updated {Updated} in {Ms} ms",
-                rows.Count, changed.Count, added.Count, inserted, updated, (long)sw.Elapsed.TotalMilliseconds);
-            return result;
+            // Requirement 7.1: only active employees with an allowed e-mail domain enter the MSSQL copy. An employee who is already
+            // there and has become inactive is still updated – otherwise the copy would keep showing a leaver as active.
+            var all = changed.Concat(added).ToList();
+            EmployeeEligibility.WarnWhenStatusUnknown(all, options.Value, logger);
+            var eligible = all.Where(r => EmployeeEligibility.IsEligible(r, options.Value, DateTime.Today)).ToList();
+            var leavers = all.Except(eligible).Where(r => present.Contains(r.EmployeeCode)).ToList();
+            JobProgress.Step(SchedulerTasks.SaveMirror, $"{eligible.Count} employee(s)");
+            var (inserted, updated) = await mirror.UpsertAsync(eligible.Concat(leavers).ToList(), ct);
+            if (full) _lastFullRead = DateTime.UtcNow;
+            // Not copied and not a leaver: the employee would be missing in NFA without anyone knowing why.
+            var leftOut = all.Except(eligible).Except(leavers).Where(r => EmployeeEligibility.HasAllowedDomain(r.Email, options.Value))
+                .Select(r => (Employee: r, Reason: EmployeeEligibility.WhyInactive(r, options.Value, DateTime.Today) ?? string.Empty)).Where(x => x.Reason.StartsWith(EmployeeEligibility.NoStatus, StringComparison.Ordinal)).ToList();
+            var result = new EmployeeSyncResult(eligible.Count, inserted, updated, sw.Elapsed, all.Count - eligible.Count);
+            logger.LogInformation("HR4U sync: pulled {Pulled} (changed {Changed}, missing {Missing}), left out {Excluded} inactive / other domain ({Leavers} already copied were updated), inserted {Inserted}, updated {Updated} in {Ms} ms",
+                all.Count, changed.Count, added.Count, result.Excluded, leavers.Count, inserted, updated, (long)sw.Elapsed.TotalMilliseconds);
+            return options.Value.UpdateUserMaster ? result with { Users = await users.RunAsync(ct, leftOut), Duration = sw.Elapsed } : result;
         }
         finally
         {
@@ -50,40 +67,5 @@ public sealed class EmployeeSyncService(
         if (rec is null) return null;
         await mirror.UpsertAsync([rec], ct);
         return rec;
-    }
-}
-
-/// <summary>Runs <see cref="IEmployeeSyncService.SyncAsync"/> shortly after start-up and then every SyncIntervalMinutes.</summary>
-public sealed class EmployeeSyncHostedService(
-    IServiceScopeFactory scopes, IOptions<EmployeeMasterOptions> options, ILogger<EmployeeSyncHostedService> logger) : BackgroundService
-{
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        var o = options.Value;
-        if (!o.SyncEnabled)
-        {
-            logger.LogInformation("HR4U sync is disabled (EmployeeMaster:SyncEnabled = false)");
-            return;
-        }
-
-        try { await Task.Delay(TimeSpan.FromSeconds(Math.Max(o.StartupDelaySeconds, 0)), stoppingToken); }
-        catch (OperationCanceledException) { return; }
-
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                using var scope = scopes.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<IEmployeeSyncService>().SyncAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
-            catch (Exception ex)
-            {
-                logger.LogError(ex, "HR4U sync failed – will retry at the next interval");
-            }
-
-            try { await Task.Delay(TimeSpan.FromMinutes(Math.Max(o.SyncIntervalMinutes, 5)), stoppingToken); }
-            catch (OperationCanceledException) { return; }
-        }
     }
 }

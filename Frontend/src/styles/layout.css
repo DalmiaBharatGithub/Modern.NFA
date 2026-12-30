@@ -44,6 +44,10 @@
 .scrim { display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 35; }
 .main { min-width: 0; display: flex; flex-direction: column; min-height: 100vh; }
 .top { position: sticky; top: 0; z-index: 30; display: flex; align-items: center; gap: 12px; min-height: var(--top-h); padding: 8px 24px; background: var(--surface); border-bottom: 1px solid var(--line); }
+/* Environment, website and API version, small, under the title */
+.top-versions { display: flex; flex-wrap: nowrap; gap: 0 6px; font-size: 10.5px; line-height: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.top-versions span + span::before { content: "·"; margin-right: 6px; }
+@media (max-width: 575.98px) { .top-versions { font-size: 9.5px; gap: 0 4px; } .top-versions span + span::before { margin-right: 4px; } }
 @supports (backdrop-filter: blur(8px)) { .top { background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(10px); } }
 .top-title { min-width: 0; flex: 1; }
 .top-title h1 { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.01em; }

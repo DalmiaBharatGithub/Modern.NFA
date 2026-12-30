@@ -23,3 +23,15 @@ export function sanitizeHtml(html) {
   walk(root);
   return root.innerHTML;
 }
+
+/** Mail templates keep their layout and styles; only what can run is removed (scripts, frames, on… handlers, javascript: links). */
+export function removeActiveContent(html) {
+  if (!html) return '';
+  const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
+  doc.querySelectorAll('script,iframe,object,embed,form,link,meta,base,svg,math').forEach((n) => n.remove());
+  doc.querySelectorAll('*').forEach((n) => [...n.attributes].forEach((a) => {
+    const value = [...a.value].filter((c) => c > ' ').join('').toLowerCase();
+    if (/^on/i.test(a.name) || a.name === 'srcdoc' || /^(javascript|vbscript|data:text)/.test(value)) n.removeAttribute(a.name);
+  }));
+  return doc.body.innerHTML.replace(/^<div>|<\/div>$/g, '');
+}

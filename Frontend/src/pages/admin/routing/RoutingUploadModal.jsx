@@ -17,23 +17,23 @@ export default function RoutingUploadModal({ show, onClose, onSaved }) {
   const toast = useToast();
   const confirm = useConfirm();
   const input = useRef(null);
-  const [state, setState] = useState({ step: 'pick', file: null, rows: [], result: null, busy: '' });
+  const [state, setState] = useState({ step: 'pick', file: null, rows: [], result: null, busy: '', problem: '' });
 
-  const reset = () => { setState({ step: 'pick', file: null, rows: [], result: null, busy: '' }); if (input.current) input.current.value = ''; };
+  const reset = () => { setState({ step: 'pick', file: null, rows: [], result: null, busy: '', problem: '' }); if (input.current) input.current.value = ''; };
   const close = () => { reset(); onClose(); };
 
   const pick = async (file) => {
     if (!file) return;
-    setState({ step: 'pick', file, rows: [], result: null, busy: 'read' });
+    setState({ step: 'pick', file, rows: [], result: null, busy: 'read', problem: '' });
     try {
       const { rows, problems } = await readRoutingUpload(file);
-      if (problems.length) { toast.warning(problems[0]); setState((s) => ({ ...s, busy: '' })); return; }
+      if (problems.length) { setState((s) => ({ ...s, busy: '', problem: problems[0] })); return; }
       setState((s) => ({ ...s, rows, busy: 'validate' }));
       const result = await routingService.uploadValidate(rows);
       setState((s) => ({ ...s, step: 'checked', result, busy: '' }));
       if (result.errors.length) toast.warning(`${result.errors.length} error(s) found. Correct the file and upload it again.`);
       else toast.success(`${result.validStrategies} release strateg(ies) ready to save.`);
-    } catch (e) { toast.error(e); setState((s) => ({ ...s, busy: '' })); }
+    } catch (e) { toast.error(e); setState((s) => ({ ...s, busy: '', problem: `The file could not be checked: ${e?.message || 'unknown error'}${e?.status ? ` (HTTP ${e.status})` : ''}` })); }
   };
 
   const commit = async () => {
@@ -73,7 +73,8 @@ export default function RoutingUploadModal({ show, onClose, onSaved }) {
           <i className="fa-regular fa-file-excel fa-2x text-success mb-2" />
           <p className="mb-2">Choose the filled <strong>Release Strategy template</strong> (.xlsx). Every row is checked first – nothing is saved until you confirm.</p>
           <input ref={input} type="file" accept=".xlsx" className="form-control mx-auto" style={{ maxWidth: 420 }} disabled={!!state.busy}
-            onChange={(e) => pick(e.target.files?.[0])} aria-label="Release strategy Excel file" />
+            onChange={(e) => { const f = e.target.files?.[0]; pick(f).finally(() => { if (input.current) input.current.value = ''; }); /* the same file can be chosen again after a correction */ }} aria-label="Release strategy Excel file" />
+          {state.problem && <div className="alert alert-danger text-start small mt-3 mb-0" role="alert"><i className="fa-solid fa-triangle-exclamation me-1" />{state.file?.name}: {state.problem}</div>}
           {state.busy && <div className="small text-body-secondary mt-2"><span className="spinner-border spinner-border-sm me-2" />{state.busy === 'read' ? 'Reading the file…' : `Checking ${state.rows.length} row(s)…`}</div>}
         </div>
       )}

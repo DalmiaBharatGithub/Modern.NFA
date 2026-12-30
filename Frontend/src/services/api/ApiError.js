@@ -21,4 +21,5 @@ const FRIENDLY = {
   500: 'System encountered some error, please try again.',
   503: 'The service is temporarily unavailable. Please try again shortly.',
 };
-export const friendlyMessage = (status) => FRIENDLY[status] || FRIENDLY[500];
+/** Without a message of the API the answer comes from IIS or a proxy; its number tells the administrator where to look. */
+export const friendlyMessage = (status) => (status === 500 ? `${FRIENDLY[500]} (HTTP 500)` : FRIENDLY[status] || `The server refused the request (HTTP ${status}). Please inform the administrator.`);

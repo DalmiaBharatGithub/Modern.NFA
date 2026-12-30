@@ -26,7 +26,7 @@ export const NAFA_FAQ = [
   // ---- Custom NFA ----------------------------------------------------------
   { id: 'custom-nfa', category: 'Custom NFA',
     q: 'How do I use a Custom NFA and choose my own approvers?',
-    a: 'Open Custom NFA from the menu — the document type is set to "Custom". Click the "Choose Approvers" button next to the Type field; a popup lists the available approvers. Pick the approvers you need and arrange their order: the order you choose IS the level of approval (first chosen = level 1, next = level 2, and so on). DoA limits do not apply to a Custom NFA. Save and submit as usual.',
+    a: 'Open Custom NFA from the menu — the document type is set to "Custom". Click the "Choose Approvers" button next to the Type field; a popup lists the available approvers. Pick the approvers you need and arrange their order: the order you choose IS the level of approval (first chosen = level 1, next = level 2, and so on). You can be the first approver yourself: your level is approved automatically when you submit, and at least one other approver is needed. DoA limits do not apply to a Custom NFA. Save and submit as usual.',
     keywords: ['custom', 'choose', 'pick', 'select', 'approvers', 'own', 'matrix', 'sequence', 'order', 'level', 'create', 'raise', 'new'] },
   { id: 'custom-doa', category: 'Custom NFA',
     q: 'Does DoA apply to a Custom NFA?',
@@ -40,7 +40,7 @@ export const NAFA_FAQ = [
     keywords: ['approve', 'reject', 'action', 'approval', 'attend', 'pending', 'decision', 'authorize'] },
   { id: 'approval-badge', category: 'Approvals',
     q: 'Why does the bell show pending items but NFA Approval is empty?',
-    a: 'The bell/badge counts documents waiting for you to approve (your approver levels only). A document returned to you as the creator is handled from your draft/edit screen, not from NFA Approval — it is not counted on the approval bell. If the badge and the list ever disagree, refresh the page so both re-read the latest workflow state.',
+    a: 'The bell shows the last activity of a document, only to the people who have to know it: the approver who holds it now, the creator and the approver who started the return when it is returned to the creator, the creator when it is rejected or fully approved, and the reviewers or the requester for peer and SME reviews. A review request opens the Unanswered list of the review page. When the document moves on, the notification disappears.',
     keywords: ['bell', 'badge', 'count', 'pending', 'empty', 'nothing', 'notification', 'mismatch', 'number'] },
   { id: 'approval-grid', category: 'Approvals',
     q: 'What do the symbols and the Age column in the approval grid mean?',
@@ -51,6 +51,15 @@ export const NAFA_FAQ = [
     a: 'In the approval / tracking grid, use the pink reminder button (shown as a closed-envelope icon) on the document row. It sends a reminder mail to the approver the document is currently waiting with, and the reminder is recorded in the Activity Log.',
     keywords: ['reminder', 'remind', 'nudge', 'chase', 'envelope', 'pink', 'mail', 'email', 'follow'] },
 
+  { id: 'special-characters', category: 'Creating NFAs',
+    q: 'Why can I not type an apostrophe or start a new line?',
+    a: 'Text fields accept plain text only. The Enter key adds no line, and apostrophes, quotes, angle brackets and some other special characters are removed as you type or paste. Letters, digits, spaces and . , - _ / ( ) : % & + @ ₹ # ? are allowed.',
+    keywords: ['apostrophe', 'special', 'characters', 'character', 'enter', 'line', 'quote', 'type', 'typing', 'bold', 'format', 'html'] },
+  { id: 'templates', category: 'Find NFA',
+    q: 'How do Find NFA templates work?',
+    a: 'Set the filters and columns, then click the save button next to Template and enter a name. Only you see your template. An administrator can also publish a template for all users; you can load it, but not change it.',
+    keywords: ['template', 'templates', 'save', 'saved', 'filter', 'filters', 'share', 'publish'] },
+
   // ---- Returns & resubmit --------------------------------------------------
   { id: 'return', category: 'Returns & Resubmit',
     q: 'What happens when a document is returned?',
@@ -58,11 +67,15 @@ export const NAFA_FAQ = [
     keywords: ['return', 'returned', 'send back', 'sent back', 'remark', 'banner', 'revert'] },
   { id: 'resubmit', category: 'Returns & Resubmit',
     q: 'How does resubmitting a returned NFA work?',
-    a: 'When the creator edits a returned NFA and submits it, it goes straight back to the person who first initiated the return (the last real approver), skipping the intermediate people who passed the return down — they are auto-approved in the background and the steps are recorded in the Activity Log. You can also add or change attachments while the document is returned to you.',
+    a: 'The reply window shows the return chain: who returned the document to whom, with every remark. By default the document goes to the approver who started the return; you can choose an intermediate approver instead. Approvers who returned it after the chosen one are bypassed. An intermediate approver answers next, and then the document goes on to the approver who started the return. A proper reply is required (at least 10 characters and two words). The Clarification tab shows the complete sequence.',
     keywords: ['resubmit', 'resubmitting', 'returned', 'edit', 'creator', 'again', 'skip', 'auto', 'resend'] },
+  { id: 're-approve', category: 'Returns & Resubmit',
+    q: 'A document was returned to me as an approver. What do I do?',
+    a: 'It is shown as Returned in NFA Approval with a Re-Approve button. Answer the return text, change the proposal, description, payback or attachments if needed, choose who receives the document in the return chain and click Re-Approve. The changed fields are named in the Activity Log.',
+    keywords: ['re-approve', 'reapprove', 'returned', 'approver', 'modify', 'change', 'reply', 'answer'] },
   { id: 'edit-returned', category: 'Returns & Resubmit',
     q: 'Can the creator edit a document after it is returned?',
-    a: 'Yes. Once a document is returned to the creator, the Edit option becomes available so the creator can change the proposal, add or remove attachments, and resubmit. Attachments can be changed only while the document is returned to you, not while it is in approval.',
+    a: 'Yes. Once a document is returned to the creator, the Edit option becomes available so the creator can change the proposal, add or remove attachments, and resubmit. The NFA value, document type and plan stay as submitted. Attachments can be changed only while the document is returned to you, not while it is in approval.',
     keywords: ['edit', 'change', 'modify', 'creator', 'returned', 'attachment', 'attachments', 'update'] },
 
   // ---- Peer / SME review ---------------------------------------------------
@@ -124,7 +137,7 @@ export const NAFA_FAQ = [
   // ---- Navigation ----------------------------------------------------------
   { id: 'menu', category: 'Navigation',
     q: 'How is the menu organised?',
-    a: 'The menu order is: Dashboard, General NFA (Capex, Opex), Commercial NFA and its types, Custom NFA, NFA Approval, Peer Review, Reports (Register, Summary, Aging), Find NFA, Master Maintenance and Administration. Groups expand and collapse, and after login you land on the Dashboard.',
+    a: 'The menu order is: Dashboard, General NFA (Capex, Opex), Commercial NFA and its types, Custom NFA, NFA Approval, Peer Review, Reports (Register, Summary, Aging), Find NFA, Master Maintenance, Employee Sync (Sync Data, Missing Data, Discrepancy Data, Sync Error) and Administration. Groups expand and collapse, and after login you land on the Dashboard.',
     keywords: ['menu', 'navigation', 'organised', 'organized', 'where', 'find', 'sidebar', 'landing', 'order'] },
 ];
 

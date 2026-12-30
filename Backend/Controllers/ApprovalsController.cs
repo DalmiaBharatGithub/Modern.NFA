@@ -18,22 +18,42 @@ public sealed class ApprovalsController(IApprovalService approvals) : BaseApiCon
     public async Task<IActionResult> Search([FromQuery] ApprovalSearchQuery query, CancellationToken ct) =>
         Envelope(await approvals.SearchAsync(CurrentUser, query, ct));
 
+    /// <summary>Buttons of the NFA Approval cards that the user may use (Rules and Authorisation screens).</summary>
+    [HttpGet("buttons")]
+    [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<string>>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Buttons([FromServices] IUserDirectory directory, CancellationToken ct) =>
+        Envelope(await directory.AccessibleFormsAsync(CurrentUser.UserId, ApprovalButtons.All.Select(b => b.Form), ct));
+
     [HttpGet("{nfaId:long}/return-users")]
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<OptionDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> ReturnUsers([FromRoute] long nfaId, CancellationToken ct) => Envelope(await approvals.ReturnUsersAsync(CurrentUser, nfaId, ct));
 
     [HttpPost("{nfaId:long}/approve")]
+    [FormPermission(ApprovalButtons.Approve)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Approve([FromRoute] long nfaId, [FromBody] ApprovalActionRequest request, CancellationToken ct) =>
         Envelope<object>(null, await approvals.ApproveAsync(CurrentUser, nfaId, Normalise(request), ct));
 
+    /// <summary>Answer a return and approve again: reply text, optional changes to the NFA and the receiver in the return chain.</summary>
+    [HttpPost("{nfaId:long}/re-approve")]
+    [FormPermission(ApprovalButtons.ReApprove)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ReApprove([FromRoute] long nfaId, [FromBody] ReApproveRequest request, CancellationToken ct)
+    {
+        request.DocumentNo = DocumentNo(request.DocumentNo ?? string.Empty);
+        return Envelope<object>(null, await approvals.ReApproveAsync(CurrentUser, nfaId, request, ct));
+    }
+
     [HttpPost("{nfaId:long}/return")]
+    [FormPermission(ApprovalButtons.Return)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Return([FromRoute] long nfaId, [FromBody] ApprovalActionRequest request, CancellationToken ct) =>
         Envelope<object>(null, await approvals.ReturnAsync(CurrentUser, nfaId, Normalise(request), ct));
 
     [HttpPost("{nfaId:long}/reject")]
+    [FormPermission(ApprovalButtons.Reject)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Reject([FromRoute] long nfaId, [FromBody] ApprovalActionRequest request, CancellationToken ct) =>
         Envelope<object>(null, await approvals.RejectAsync(CurrentUser, nfaId, Normalise(request), ct));
@@ -45,16 +65,22 @@ public sealed class ApprovalsController(IApprovalService approvals) : BaseApiCon
 
     /// <summary>Add additional approvers (AddAdditional_Approver).</summary>
     [HttpPost("{nfaId:long}/forward")]
+    [FormPermission(ApprovalButtons.Forward)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Forward([FromRoute] long nfaId, [FromBody] ForwardRequest request, CancellationToken ct) =>
         Envelope<object>(null, await approvals.ForwardAsync(CurrentUser, nfaId, request, ct));
 
     [HttpGet("tsm/{documentNo}/vendor-address")]
     [ProducesResponseType(typeof(ApiResponse<VendorAddressDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> VendorAddress([FromRoute] string documentNo, CancellationToken ct) =>
-        Envelope(await approvals.GetVendorAddressAsync(DocumentNo(documentNo), ct));
+    public async Task<IActionResult> VendorAddress([FromRoute] string documentNo, [FromServices] INfaDocumentService documents, CancellationToken ct)
+    {
+        var no = DocumentNo(documentNo);
+        if (!await documents.CanReadAsync(CurrentUser, no, ct)) throw new ForbiddenException("You are not authorised to view this NFA.");
+        return Envelope(await approvals.GetVendorAddressAsync(no, ct));
+    }
 
     [HttpPut("tsm/{documentNo}/vendor-address")]
+    [FormPermission(ApprovalButtons.Tsm)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
     public async Task<IActionResult> UpdateVendorAddress([FromRoute] string documentNo, [FromBody] VendorAddressPayload payload, CancellationToken ct) =>
         Envelope<object>(null, await approvals.UpdateVendorAddressAsync(CurrentUser, DocumentNo(documentNo), payload, ct));

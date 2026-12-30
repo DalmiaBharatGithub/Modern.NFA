@@ -63,9 +63,8 @@ export default function CommTab({ documentNo }) {
         </table>
       </div>
       <Modal show={!!body} onClose={() => setBody(null)} title={body?.subject || 'Mail'} icon="fa-solid fa-envelope-open-text" size="lg">
-        {/* Body is admin-authored template HTML from NFA_MAIL_TEMPLATES. */}
-        <div className="border rounded p-3 bg-body-tertiary" style={{ maxHeight: 420, overflowY: 'auto' }}
-          dangerouslySetInnerHTML={{ __html: body?.html || '' }} />
+        {/* A mail holds text from many users: the sandbox lets nothing in it run or reach this page. */}
+        <iframe title="Mail body" sandbox="" srcDoc={body?.html || ''} className="border rounded w-100 bg-white" style={{ height: 420 }} />
       </Modal>
     </>
   );

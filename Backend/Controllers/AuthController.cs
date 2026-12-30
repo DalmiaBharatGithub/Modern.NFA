@@ -25,7 +25,18 @@ public sealed class AuthController(IAuthService auth, IOptions<JwtOptions> jwt) 
         return Envelope(result, "Login successful.");
     }
 
-    /// <summary>Exchanges a Microsoft Entra ID ID token (from MSAL in the SPA) for an NFA session.</summary>
+    /// <summary>Microsoft sign-in settings for the website and the Android app: one server setting (AzureAd) switches SSO on for both.</summary>
+    [HttpGet("sso/config"), AllowAnonymous]
+    [ProducesResponseType(typeof(ApiResponse<SsoConfigDto>), StatusCodes.Status200OK)]
+    public IActionResult SsoConfig([FromServices] IOptions<AzureAdOptions> azure)
+    {
+        var o = azure.Value;
+        return Envelope(o.Enabled
+            ? new SsoConfigDto(true, $"{o.Instance.TrimEnd('/')}/{o.TenantId}", o.TenantId, o.ClientId, o.MobileRedirectUri)
+            : new SsoConfigDto(false, string.Empty, string.Empty, string.Empty, string.Empty));
+    }
+
+    /// <summary>Exchanges a Microsoft Entra ID ID token (website: MSAL, Android app: system browser) for an NFA session.</summary>
     [HttpPost("sso/exchange"), AllowAnonymous, EnableRateLimiting("auth")]
     [ProducesResponseType(typeof(ApiResponse<AuthResultDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Sso([FromBody] SsoExchangeRequest request, CancellationToken ct)

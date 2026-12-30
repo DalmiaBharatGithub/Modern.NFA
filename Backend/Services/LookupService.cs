@@ -51,11 +51,7 @@ public sealed class LookupService(IDbExecutor db, ScreenResolver screens) : ILoo
 
     public async Task<IReadOnlyList<OptionDto>> DepartmentsAsync(CancellationToken ct) =>
         await db.QueryAsync(
-                        // NPG_GROUP_NAME vs NF_CODE and NPG_CODE may be varchar or numeric in legacy data; match numeric-or-text and
-                        // guard NPG_CODE > 0 with TRY_CONVERT so a non-numeric value can't throw "varchar to numeric".
-            "SELECT DISTINCT A.NPG_CODE CODE, B.NF_DESC + ' [' + A.NPG_DESC + ']' [DESC] FROM NFA_PR_GROUP A, NFA_FUNCTIONS B " +
-            "WHERE (TRY_CONVERT(bigint, A.NPG_GROUP_NAME) = TRY_CONVERT(bigint, B.NF_CODE) OR CAST(A.NPG_GROUP_NAME AS NVARCHAR(50)) = CAST(B.NF_CODE AS NVARCHAR(50))) " +
-            "AND TRY_CONVERT(bigint, A.NPG_CODE) > 0 AND A.NPG_ACTIVE > 0 ORDER BY [DESC]", Opt, ct: ct);
+            "SELECT DEP_CODE CODE, DEP_NAME [DESC] FROM NFA_V_DEPARTMENT WHERE DEP_CODE > 0 AND DEP_ACTIVE = 1 ORDER BY [DESC]", Opt, ct: ct);
 
     public async Task<IReadOnlyList<OptionDto>> FinancialYearsAsync(CancellationToken ct) =>
         await db.QueryAsync("SELECT DISTINCT NDM_DOC_YEAR FROM NFA_DOCUMENT_MASTER WHERE NDM_DOC_YEAR IS NOT NULL ORDER BY NDM_DOC_YEAR DESC",
@@ -90,7 +86,7 @@ public sealed class LookupService(IDbExecutor db, ScreenResolver screens) : ILoo
         await db.QueryAsync("SELECT NB_CODE CODE, NB_DESC [DESC] FROM NFA_BUSINESS WHERE ISNULL(NB_ACTIVE, 1) > 0 ORDER BY NB_CODE", Opt, ct: ct);
 
     public async Task<IReadOnlyList<OptionDto>> UserTypesAsync(CancellationToken ct) =>
-        await db.QueryAsync("SELECT NUT_CODE CODE, NUT_DESC [DESC] FROM NFA_USER_TYPE ORDER BY NUT_CODE", Opt, ct: ct);
+        await db.QueryAsync("SELECT NUT_CODE CODE, NUT_DESC [DESC] FROM NFA_USER_TYPE WHERE ISNULL(NUT_ACTIVE, 1) = 1 ORDER BY NUT_CODE", Opt, ct: ct);
 
     public async Task<IReadOnlyList<OptionDto>> DesignationsAsync(CancellationToken ct) =>
         await db.QueryAsync("SELECT ND_CODE CODE, ND_DESC [DESC] FROM NFA_DESIGNATION WHERE ISNULL(ND_ACTIVE, 1) > 0 ORDER BY ND_CODE", Opt, ct: ct);

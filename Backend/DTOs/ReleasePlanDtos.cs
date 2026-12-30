@@ -20,10 +20,19 @@ public sealed record ReleasePlanApproverRow(int Level, long ApproverId, string C
 /// <summary>A user found by name / e-mail / code, for allocation.</summary>
 public sealed record ReleasePlanUserRow(long UserId, string Code, string Name, string Email, string Business, string Ou, string Prg);
 
-/// <summary>An existing active allocation in NFA_USER_RELEASE_PLANS.</summary>
+/// <summary>An existing active allocation in NFA_USER_RELEASE_PLANS. Problem: why an NFA does not use it. Note: it is for another department, which is allowed.</summary>
 public sealed record ReleasePlanAllocationRow(
     long Id, long Code, int DocType, string DocTypeName, int Budget, string BudgetName,
-    long UserId, string UserName, string UserCode, string CreatedOn, string CreatedBy);
+    long UserId, string UserName, string UserCode, string CreatedOn, string CreatedBy, string? Problem = null, string? Note = null);
+
+/// <summary>A user who has the strategy. FromAllocation: allocated on the Release Allocation screen; FromUserMaster: Release Strategy ID in User Maintenance. Problem and Note as in <see cref="ReleasePlanAllocationRow"/>.</summary>
+public sealed record ReleasePlanMemberRow(
+    long UserId, string Code, string Name, string Email, string Ou, string Prg, bool Active, bool FromAllocation, bool FromUserMaster,
+    string AllocatedOn, string AllocatedBy, string? Problem = null, string? Note = null);
+
+/// <summary>An active user of the strategy's operating unit without this strategy. OwnUnit: false = another unit, the strategy's unit is given by Operating unit access.
+/// PresentCode: strategy the user has now for the same document type and budget; an allocation replaces it.</summary>
+public sealed record ReleasePlanCandidateRow(long UserId, string Code, string Name, string Email, string Ou, string Prg, bool OwnUnit, long? PresentCode);
 
 /// <summary>Allocate a strategy to a user. Document type and budget are taken from the strategy (NR_CODE) itself.</summary>
 public sealed record ReleasePlanAllocateRequest(long Code, long UserId);

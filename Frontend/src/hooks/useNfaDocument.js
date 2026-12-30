@@ -5,19 +5,24 @@ import { useToast } from '../context/ToastContext';
 import { useConfirm } from '../context/ConfirmContext';
 import { editLockMessage } from '../utils/validators';
 import { DOC_STATUS } from '../utils/constants';
+import { htmlToText } from '../utils/plainText';
+
+const NO_RELATED = { loading: false, approvals: [], returnLog: [], collaborations: [] };
+/** Documents written with the old rich-text editor hold HTML: the form shows and saves plain text. */
+const plainForm = (f) => Object.fromEntries(Object.entries(f || {}).map(([k, v]) => [k, typeof v === 'string' ? htmlToText(v) : v]));
 
 /**
  * Shared state machine for every "compose" screen (F1311461518131 + 4 commercial screens):
  * My-NFA list, load/view/edit, attachments, approvals, clarifications, collaborations, draft/submit/delete.
  */
-export function useNfaDocument({ screen, nfaType, emptyForm }) {
+export function useNfaDocument({ screen, nfaType, custom = false, emptyForm }) {
   const toast = useToast();
   const confirm = useConfirm();
   const [form, setForm] = useState(emptyForm);
   const [meta, setMeta] = useState({ documentNo: '', status: null, returnFlag: 0, mode: 'new' }); // mode: new | edit | view
   const [myDocs, setMyDocs] = useState({ loading: true, rows: [] });
   const [files, setFiles] = useState({ loading: false, rows: [] });
-  const [related, setRelated] = useState({ loading: false, approvals: [], clarifications: [], collaborations: [] });
+  const [related, setRelated] = useState(NO_RELATED);
   const [busy, setBusy] = useState(null); // 'draft' | 'submit' | 'load'
 
   const lockMessage = meta.mode === 'view' ? 'Document is opened in view mode.' : editLockMessage(meta.status, meta.returnFlag);
@@ -25,8 +30,8 @@ export function useNfaDocument({ screen, nfaType, emptyForm }) {
 
   const loadMyDocs = useCallback(() => {
     setMyDocs((s) => ({ ...s, loading: true }));
-    return nfaService.myDocuments(screen, nfaType).then((rows) => setMyDocs({ loading: false, rows })).catch((e) => { toast.error(e); setMyDocs({ loading: false, rows: [] }); });
-  }, [screen, nfaType, toast]);
+    return nfaService.myDocuments(screen, nfaType, custom).then((rows) => setMyDocs({ loading: false, rows })).catch((e) => { toast.error(e); setMyDocs({ loading: false, rows: [] }); });
+  }, [screen, nfaType, custom, toast]);
 
   const loadFiles = useCallback((no) => {
     setFiles((s) => ({ ...s, loading: true }));
@@ -34,10 +39,10 @@ export function useNfaDocument({ screen, nfaType, emptyForm }) {
   }, []);
 
   const loadRelated = useCallback((no) => {
-    if (!no) { setRelated({ loading: false, approvals: [], clarifications: [], collaborations: [] }); return Promise.resolve(); }
+    if (!no) { setRelated(NO_RELATED); return Promise.resolve(); }
     setRelated((s) => ({ ...s, loading: true }));
-    return Promise.all([nfaService.approvals(no), nfaService.clarifications(no), nfaService.collaborations(no)])
-      .then(([approvals, clarifications, collaborations]) => setRelated({ loading: false, approvals, clarifications, collaborations }))
+    return Promise.all([nfaService.approvals(no), nfaService.returnLog(no), nfaService.collaborations(no)])
+      .then(([approvals, returnLog, collaborations]) => setRelated({ loading: false, approvals, returnLog, collaborations }))
       .catch((e) => { toast.error(e); setRelated((s) => ({ ...s, loading: false })); });
   }, [toast]);
 
@@ -57,7 +62,7 @@ export function useNfaDocument({ screen, nfaType, emptyForm }) {
     setBusy('load');
     try {
       const d = await nfaService.details(doc.documentNo);
-      setForm({ ...emptyForm, ...(d.form || {}) });
+      setForm({ ...emptyForm, ...plainForm(d.form) });
       setMeta({ documentNo: d.documentNo, status: d.status, returnFlag: Number(d.returnStatus || 0), mode });
       await Promise.all([loadFiles(d.documentNo), loadRelated(d.documentNo)]);
       toast.info(`${d.documentNo} opened in ${mode} mode.`);
@@ -76,14 +81,15 @@ export function useNfaDocument({ screen, nfaType, emptyForm }) {
     } catch (e) { toast.error(e); return null; } finally { setBusy(null); }
   }, [screen, meta.documentNo, toast, loadMyDocs, loadFiles, loadRelated]);
 
-  const submit = useCallback(async (payload, { requireDraft = false, replyText } = {}) => {
+  const submit = useCallback(async (payload, { requireDraft = false, replyText, resubmitToId } = {}) => {
     if (requireDraft && !meta.documentNo) { toast.warning('Error encountered submitting NFA. Please check NFA number and try again'); return null; }
-    if (!(await confirm({ title: 'Submit NFA', message: 'Submit this NFA for approval? You cannot modify it while it is in transit.', confirmText: 'Submit', tone: 'primary' }))) return null;
+    // A re-submission was confirmed in the reply window.
+    if (!meta.returnFlag && !(await confirm({ title: 'Submit NFA', message: 'Submit this NFA for approval? You cannot modify it while it is in transit.', confirmText: 'Submit', tone: 'primary' }))) return null;
     setBusy('submit');
     try {
       let no = meta.documentNo;
       if (!no) { const r = await nfaService.saveDraft({ ...payload, screen }); no = r.documentNo; }
-      const res = meta.returnFlag ? await nfaService.resubmit(no, replyText, payload) : await nfaService.submit(no, payload);
+      const res = meta.returnFlag ? await nfaService.resubmit(no, replyText, payload, resubmitToId) : await nfaService.submit(no, payload);
       setMeta((m) => ({ ...m, documentNo: no, status: res.status, returnFlag: 0, mode: 'view' }));
       toast.success(`NFA ${no} submitted for approval.`);
       loadMyDocs(); loadRelated(no);

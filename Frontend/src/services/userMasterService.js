@@ -8,6 +8,12 @@ import * as adm from '../mocks/mockAdmin';
 const mock = appConfig.useMockApi;
 const opt = (arr) => arr.map((x) => ({ value: x.code, label: x.desc }));
 let nextId = 1100;
+const save = (blob, name) => {
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 
 const mockView = (u) => {
   const lineIds = adm.userLines[u.userId] || [];
@@ -38,7 +44,7 @@ export const userMasterService = {
     if (!mock) return http.put(API.users.update(userId), u);
     const row = db.userMaster.find((x) => x.userId === Number(userId));
     if (!row) return fail(404, 'User not found.');
-    ['userType', 'active', 'smeInitiator', 'smeFlag', 'unitUniversalApprover', 'universalApprover', 'designation'].forEach((k) => { row[k] = Number(u[k]); });
+    ['userType', 'active', 'smeInitiator', 'smeFlag', 'unitUniversalApprover', 'universalApprover', 'designation', 'superUser'].forEach((k) => { row[k] = Number(u[k]); });
     row.releaseStrategyId = u.releaseStrategyId ?? null;
     if (u.lineIds) adm.userLines[row.userId] = u.lineIds.map(Number);
     if (u.groupIds) adm.groups.forEach((g) => {
@@ -57,17 +63,7 @@ export const userMasterService = {
     if (!mock) return http.get(API.users.authorisations(userId));
     const u = db.userMaster.find((x) => x.userId === Number(userId));
     if (Number(u?.active) !== 1) return fail(422, 'Authorisation is not available for inactive users. Set the user to Active first.');
-    const mine = adm.groupsOf(userId);
-    const admin = Number(u.userType) === 4;
-    return ok(adm.forms.map((f) => {
-      const individual = Number(adm.userIndividual[userId]?.[f.form] || 0);
-      const fromGroups = mine.filter((g) => (adm.groupForms[g.code] || []).includes(f.form)).map((g) => g.name);
-      const restrictedTo = adm.restrictedForms[f.form] || null;
-      const blocked = restrictedTo && !mine.some((g) => g.name === restrictedTo);
-      const effective = !blocked && (admin || (individual !== 2 && (individual === 1 || fromGroups.length > 0)));
-      const reason = blocked ? 'Group restricted (not a member)' : admin ? 'Administrator' : individual === 2 ? 'Individually denied' : individual === 1 ? 'Individually granted' : fromGroups.length ? 'From group' : 'No access';
-      return { ...f, individual, fromGroups, restrictedTo, effective, reason };
-    }));
+    return ok(adm.authorisationRows(u));
   },
 
   /** rows: [{ form, setting }] – 0 = inherit from groups, 1 = grant, 2 = deny. */
@@ -77,11 +73,19 @@ export const userMasterService = {
     return userMasterService.authorisations(userId);   // re-read, so the caller shows the saved state (same as the API)
   },
 
-  /** Approver flags (SME & universal approver) managed from the Authorisations screen. 1 = yes, 2 = no. */
+  /** Rules of the user: [{ id, code, name, description, type, applied, source, canChange, note }] */
+  rules: (userId) => (mock ? ok(adm.userRules(db.userMaster.find((x) => x.userId === Number(userId)))) : http.get(API.users.rules(userId))),
+  setRule: (userId, ruleId, applied) => {
+    if (!mock) return http.put(API.users.rule(userId, ruleId), { applied });
+    adm.setUserRule(db.userMaster.find((x) => x.userId === Number(userId)), ruleId, applied);
+    return userMasterService.rules(userId);
+  },
+
+  /** User type, Super User and approver flags managed from the Authorisations screen. 1 = yes, 2 = no. */
   approverFlags: (userId) => {
     if (!mock) return http.get(API.users.approverFlags(userId));
     const u = db.userMaster.find((x) => x.userId === Number(userId)) || {};
-    return ok({ smeInitiator: Number(u.smeInitiator) || 2, smeFlag: Number(u.smeFlag) || 2, unitUniversalApprover: Number(u.unitUniversalApprover) || 2, universalApprover: Number(u.universalApprover) || 2 });
+    return ok({ smeInitiator: Number(u.smeInitiator) || 2, smeFlag: Number(u.smeFlag) || 2, unitUniversalApprover: Number(u.unitUniversalApprover) || 2, universalApprover: Number(u.universalApprover) || 2, userType: Number(u.userType), superUser: Number(u.superUser) || 2 });
   },
   saveApproverFlags: (userId, flags) => {
     if (!mock) return http.put(API.users.approverFlags(userId), flags);
@@ -133,7 +137,44 @@ export const userMasterService = {
     return ok({ action: 'NeedsInput', user: null, employee, missing: ['Business', 'Operating unit', 'Department', 'Designation', 'User type'], message: 'Please complete the missing values.' });
   },
 
-  hr4uSync: () => (mock ? ok({ pulled: 0, inserted: 0, updated: 0 }) : httpClient.post(API.users.hr4uSync).then((r) => ({ ...r.data, message: r.message }))),
+  /** { allUnits, ouId, ouName }: an MDM user of one unit (Rule 12) maintains only this unit. */
+  scope: () => (mock ? ok({ allUnits: true, ouId: null, ouName: null }) : http.get(API.users.scope)),
+  /** Report "Missing employees" → { rows: [{ employee, status, createdOn, modifiedOn, state: 'MISSING' | 'INACTIVE' | 'PRESENT', blocked }], createdOnKnown, modifiedOnKnown, truncated } */
+  hr4uMissing: ({ from, to, basis }) => (mock ? ok(adm.missingEmployees(from, to, basis)) : http.get(API.users.hr4uMissing, { from, to, basis })),
+  /** At most 50 codes → [{ employeeCode, result: 'Created' | 'Updated' | 'NeedsInput' | 'Failed', message, employee }] */
+  hr4uImportList: (employeeCodes) => (mock ? ok(adm.importEmployees(employeeCodes), 400) : httpClient.post(API.users.hr4uImportList, { employeeCodes }, { timeout: 5 * 60 * 1000 }).then((r) => r.data)),
+  /** Rows of the last synchronisation; notSaved = only employees that could not be saved. */
+  hr4uDiscrepancyRows: (notSaved) => (mock ? ok(adm.discrepancies.filter((r) => !notSaved || r.result === 'Not saved')) : http.get(API.users.hr4uDiscrepancyRows, { notSaved })),
+
+  // The first run adds every employee, which takes longer than a normal request.
+  hr4uSync: () => (mock
+    ? ok({ pulled: 412, inserted: 3, updated: 9, users: { checked: 409, created: 3, updated: 9, notSaved: 1, issues: 4, issueFile: adm.syncErrorFiles[0].name }, message: 'HR4U sync done: 3 new, 9 updated. NFA users: 3 added, 9 updated; 4 problem(s) are in the error file.' })
+    : httpClient.post(API.users.hr4uSync, null, { timeout: 30 * 60 * 1000 }).then((r) => ({ ...r.data, message: r.message }))),
+  /** Error files of the synchronisation, newest first: [{ name, createdOn, issues }] */
+  hr4uSyncErrors: () => (mock ? ok(adm.syncErrorFiles) : http.get(API.users.hr4uSyncErrors)),
+  /** Checks one e-mail address from HR4U to NFA → [{ title, state: 'ok' | 'problem' | 'info', detail }] */
+  hr4uTrace: (email) => (mock ? ok([
+    { title: 'HR4U', state: 'ok', detail: `RANA DEY, employee code 50771, e-mail ${email}, unit 'Rajgangpur', department 'Civil - Plant Maintenance', status 'Serving'.` },
+    { title: 'Active employee', state: 'ok', detail: 'Yes.' }, { title: 'Copy (employee_master)', state: 'ok', detail: 'Copied.' },
+    { title: 'NFA user', state: 'problem', detail: 'Not in NFA_USER_MASTER. When the checks above are ok, run Sync now or import the employee.' },
+  ]) : http.get(API.users.hr4uTrace, { email })),
+  /** Excel report of the problems of the last synchronisation. */
+  hr4uDiscrepancies: async () => {
+    if (mock) return;
+    save(await http.download(API.users.hr4uDiscrepancies), `HR4U_Discrepancy_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  },
+  hr4uSyncErrorFile: async (name) => {
+    const blob = mock ? new Blob(['Employee code,Name,E-mail,Result,Field,HR4U value,Problem\r\n50231,DEMO USER,demo@dalmiabharat.com,Created,Line,KILN 9,Not found\r\n'], { type: 'text/csv' }) : await http.download(API.users.hr4uSyncErrorFile(name));
+    save(blob, name);
+  },
+
+  /** NFA_USER_MASTER values that are not in their master tables → { checked, rows: [{ userId, name, ouId, mismatches: [{ field, column, reference, value, blocking, problem }] }] }. */
+  masterReview: () => (mock ? ok(adm.masterReview()) : http.get(API.users.masterReview)),
+  /** values: only the corrected fields { businessId?, ouId?, prgId?, designation?, lineIds? }. */
+  masterCorrect: (userId, values) => {
+    if (!mock) return http.put(API.users.masterCorrect(userId), values);
+    adm.reviewed.add(Number(userId)); return ok(true, 300);
+  },
 
   businesses: () => (mock ? ok(opt(db.businesses)) : http.get(API.users.businesses)),
   userTypes: () => (mock ? ok(opt(db.userTypes)) : http.get(API.users.userTypes)),

@@ -9,7 +9,7 @@ namespace NFA.Api.Controllers;
 
 /// <summary>Peer reviews assigned to me (mpReview.aspx) and replies (F16551818522523).</summary>
 [Route("api/peer-reviews")]
-[FormPermission(Forms.PeerReview)]
+[FormPermission(Forms.PeerReview, Forms.SmeReview)]
 public sealed class PeerReviewsController(IPeerReviewService reviews) : BaseApiController
 {
     [HttpGet]

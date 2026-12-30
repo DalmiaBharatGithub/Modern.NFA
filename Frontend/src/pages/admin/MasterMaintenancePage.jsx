@@ -87,7 +87,7 @@ export default function MasterMaintenancePage({ perms = {} }) {
       <div className="card nfa-card mt-3">
         <div className="card-body p-0">
           {tab === 'designations' ? (
-            <DataTable loading={designations.loading} rows={designations.rows} rowKey={(r) => r.code} pageSize={15}
+            <DataTable loading={designations.loading} rows={designations.rows} rowKey={(r) => r.code} defaultSort={{ key: 'code', dir: 1 }} pageSize={15}
               emptyTitle="No designations" emptyIcon="fa-regular fa-id-badge"
               columns={[
                 { key: 'description', header: 'Designation', render: (r) => <span className="fw-semibold">{r.description}</span> },
@@ -102,7 +102,7 @@ export default function MasterMaintenancePage({ perms = {} }) {
                 ) },
               ]} />
           ) : (
-            <DataTable loading={lines.loading} rows={lines.rows} rowKey={(r) => r.code} pageSize={15}
+            <DataTable loading={lines.loading} rows={lines.rows} rowKey={(r) => r.code} defaultSort={{ key: 'code', dir: 1 }} pageSize={15}
               emptyTitle="No lines" emptyMessage="Add the lines of each operating unit with New Line." emptyIcon="fa-solid fa-industry"
               toolbar={(
                 <div style={{ minWidth: 260 }}>

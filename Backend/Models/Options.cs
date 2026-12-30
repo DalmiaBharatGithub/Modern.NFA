@@ -43,7 +43,20 @@ public sealed class AzureAdOptions
     public string TenantId { get; set; } = string.Empty;
     public string ClientId { get; set; } = string.Empty;
     public string[] AdditionalAudiences { get; set; } = [];
+    /// <summary>Return address of the Android app; registered in Entra ID under "Mobile and desktop applications".</summary>
+    public string MobileRedirectUri { get; set; } = "com.dalmiabharat.nfa://auth";
     public string Authority => $"{Instance.TrimEnd('/')}/{TenantId}/v2.0";
+}
+
+/// <summary>
+/// The Android app (Mobile/Android). Its screens are part of the APK and run under <see cref="Origin"/>; that name is served inside the app only
+/// and needs no DNS entry. It must be a sub-domain of the API's domain, otherwise the SameSite=Strict session cookie is not sent.
+/// </summary>
+public sealed class MobileAppOptions
+{
+    public const string Section = "MobileApp";
+    public bool Enabled { get; set; } = true;
+    public string Origin { get; set; } = "https://nfa-app.dalmiabharat.com";
 }
 
 public sealed class CredentialStoreOptions
@@ -60,6 +73,8 @@ public sealed class ApplicationOptions
     public string SiteAddress { get; set; } = string.Empty;
     public int TsmUserTypeId { get; set; }
     public int TsmDocumentTypeId { get; set; }
+    /// <summary>NFA_DOCUMENT_TRN.NDT_FIELD with the quantity in MT of commercial documents (initials CC); nfaApproval.aspx: mfgQuantity.</summary>
+    public string QuantityField { get; set; } = "mfgQuantity";
     public int AdminUserType { get; set; } = 4;
     public string[] MenuGroupsExcluded { get; set; } = ["Human Resource"];
 }
@@ -147,5 +162,7 @@ public sealed class AppLoggingOptions
     public string MinimumLevel { get; set; } = "Information";
     public bool DatabaseEnabled { get; set; } = true;
     public int MaxPayloadChars { get; set; } = 4000;
+    /// <summary>false = the body of a successful response is not logged (it holds NFA and employee data); error responses always are.</summary>
+    public bool LogSuccessResponses { get; set; }
     public string[] SensitiveKeys { get; set; } = ["password", "token", "authorization", "cookie", "secret"];
 }

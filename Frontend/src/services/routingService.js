@@ -55,15 +55,23 @@ export const routingService = {
 
   /** OU approvers + unit approvers of the OU + universal approvers (Module 4.2). */
   approvers: (params) => (mock
-    ? ok(db.users.map((u, i) => ({ value: u.id, label: `${u.name.toUpperCase()} (${u.code}) · ${i % 5 === 0 ? 'Universal approver' : 'OU approver'}` })))
+    ? ok(db.users.map((u, i) => { const kind = i % 5 === 0 ? 'Universal approver' : i % 3 === 0 ? 'Unit approver' : 'OU approver'; return { value: u.id, label: `${u.name.toUpperCase()} (${u.code}) · ${kind}`, code: String(u.code), name: u.name.toUpperCase(), email: u.email, kind }; }))
     : http.get(API.routing.approvers, params)),
 
-  /** Change-approver popup: validate an e-mail and return the eligible approver for the OU (404 when not an approver of this OU). */
-  resolveApproverByEmail: (ouId, email) => {
-    if (!mock) return http.get(API.routing.approverByEmail, { ouId, email });
-    const u = findUserByMail(email);
-    if (!u) return fail(404, 'No active approver of this operating unit was found for that e-mail address.');
-    return ok({ value: u.id, label: `${u.name.toUpperCase()} (${u.code}) · OU approver`, code: String(u.code), name: u.name.toUpperCase(), email: u.email, ouId: Number(ouId), kind: 'OU approver' });
+  /** People for the list boxes: [{ value, code, name, email, ouId, ou, kind, active, pending, strategyOus[] }]; kind is empty for somebody who is no approver any more. */
+  switchApprovers: () => (mock
+    ? ok(db.users.map((u, i) => ({ value: u.id, code: String(u.code), name: u.name.toUpperCase(), email: u.email, ouId: u.ouId || 12, ou: desc(db.operatingUnits, u.ouId || 12), active: i !== 5,
+      kind: i % 5 === 0 ? 'Universal approver' : i % 3 === 0 ? 'Unit approver' : 'OU approver', pending: db.forApproval.some((f) => f.approverId === u.id && f.action === 1),
+      strategyOus: [...new Set(db.routings.filter((x) => x.active && x.levels.some((l) => l.approverId === u.id)).map((x) => x.ouId))] })))
+    : http.get(API.routing.restructureApprovers)),
+
+  /** { administrator, ous[], departments[], lines[], docTypes[], plans[] }; each { value, label, ouId, isDoa }. Units of the user only. */
+  switchOptions: () => {
+    if (!mock) return http.get(API.routing.restructureOptions);
+    const list = (rows) => rows.map((x) => ({ value: x.code, label: x.desc, ouId: 0, isDoa: Number(x.doa || x.isDoa || 0) > 0 }));
+    return ok({ administrator: Number(JSON.parse(globalThis.sessionStorage?.getItem('mock-not-admin') || '0')) !== 1, ous: list(db.operatingUnits), departments: list(db.departments),
+      lines: adm.lines.map((l) => ({ value: l.code, label: `${l.description} (${desc(db.operatingUnits, l.ouId)})`, ouId: l.ouId, isDoa: false })),
+      docTypes: list(db.documentTypes).map((d, i) => ({ ...d, isDoa: d.isDoa || i % 2 === 0 })), plans: list(db.budgetMaster) });
   },
 
   /** Edit the levels of a saved strategy (same routing ID; previous levels are written to NFA_ROUTING_LOGS). */
@@ -96,17 +104,17 @@ export const routingService = {
   },
 
   /**
-   * Business + OU search: every active strategy of the OU (PR group, document type, budget, line narrow it when chosen).
+   * Business + OU search: every active strategy of the OU (department, document type, budget, line narrow it when chosen).
    * One row per level: { routingId, level, approverId, approverCode, approver, amount, businessId, business, ouId, ou, prgId, prGroup,
    * docType, docTypeName, lineId, line, budget, budgetName }.
    */
   list: (h) => {
-    const q = { businessId: Number(h.businessId), ouId: Number(h.ouId) };
-    ['prgId', 'docType', 'budget', 'lineId'].forEach((k) => { if (Number(h[k])) q[k] = Number(h[k]); });
+    const q = Number(h.routingId) ? { routingId: Number(h.routingId) } : { businessId: Number(h.businessId), ouId: Number(h.ouId) };
+    if (!q.routingId) ['prgId', 'docType', 'budget', 'lineId'].forEach((k) => { if (Number(h[k])) q[k] = Number(h[k]); });
     if (!mock) return http.get(API.routing.list, q);
     const rows = db.routings
-      .filter((x) => x.active && x.businessId === q.businessId && x.ouId === q.ouId
-        && ['prgId', 'docType', 'budget', 'lineId'].every((k) => !q[k] || Number(x[k] || 0) === q[k]))
+      .filter((x) => (q.routingId ? x.active && x.routingId === q.routingId : x.active && x.businessId === q.businessId && x.ouId === q.ouId
+        && ['prgId', 'docType', 'budget', 'lineId'].every((k) => !q[k] || Number(x[k] || 0) === q[k])))
       .flatMap((x) => x.levels.map((l) => ({ ...snapshot(x, l), approverCode: String(db.users.find((u) => u.id === Number(l.approverId))?.code || '') })));
     return ok(rows, 400);
   },
@@ -137,6 +145,29 @@ export const routingService = {
     ? ok({ totalRows: rows.length, validStrategies: 1, invalidStrategies: 0, errors: [], strategies: [],
       createdRoutingIds: Number(rows[0]?.routingId) ? [] : [3199], updatedRoutingIds: Number(rows[0]?.routingId) ? [Number(rows[0].routingId)] : [] }, 800)
     : http.post(API.routing.uploadCommit, { rows })),
+
+  /** Approvers of one NFA: { documentNo, proposalText, creator, message, rows: [{ nfaId, level, approverId, approver, email, active, status, canChange }] }. */
+  nfaApprovers: (documentNo) => {
+    if (!mock) return http.get(API.routing.nfaApprovers, { documentNo: documentNo.trim() });
+    const rows = db.forApproval.filter((f) => f.documentNo.toLowerCase() === documentNo.trim().toLowerCase()).sort((a, b) => a.level - b.level);
+    if (!rows.length) return fail(404, 'NFA not found, or it has no approvers yet.');
+    const doc = db.documents.find((d) => d.documentNo === rows[0].documentNo);
+    return ok({ documentNo: rows[0].documentNo, proposalText: doc?.title || '', creator: doc?.owner || '', message: rows.every((f) => f.action === 2) ? 'All levels are approved. Nothing can be changed.' : null,
+      rows: rows.map((f) => ({ nfaId: f.nfaId, level: f.level, approverId: f.approverId, approver: userName(f.approverId), email: db.users.find((u) => u.id === f.approverId)?.email || '', active: userActive(f.approverId),
+        status: f.action === 2 ? 'APPROVED' : f.action === 1 ? 'PENDING' : 'NOT_REACHED', canChange: f.action !== 2 })) }, 400);
+  },
+  /** Gives one level that is pending or not reached yet to another approver. body: { documentNo, nfaId, presentApproverId, newApproverEmail, reason } */
+  switchNfaApprover: (body) => {
+    if (!mock) return httpClient.put(API.routing.nfaApprovers, body).then((r) => r.message);
+    const row = db.forApproval.find((f) => f.documentNo === body.documentNo && f.approverId === body.presentApproverId && f.action !== 2);
+    const u = findUserByMail(body.newApproverEmail);
+    if (!u) return fail(422, 'No user was found for the new approver e-mail address.');
+    if (!row) return fail(409, 'This level was decided already. Please search again and try again.');
+    if (db.forApproval.some((f) => f.documentNo === body.documentNo && f.approverId === u.id)) return fail(422, `${u.name} is approver of this NFA already.`);
+    row.approverId = u.id;
+    return ok(`Level ${row.level} is now with ${u.name}.`, 500);
+  },
+
   budgetTypes: () => (mock ? ok(db.budgetMaster.map((b) => ({ value: b.code, label: b.desc }))) : http.get(API.routing.budgetTypes)),
 
   /**
@@ -145,7 +176,7 @@ export const routingService = {
    * the present approver (swap / remove) or the reference approver (add after / before).
    */
   restructurePreview: (r) => {
-    const body = { activity: Number(r.activity), presentEmail: r.presentEmail.trim(), otherEmail: (r.otherEmail || '').trim() };
+    const body = { activity: Number(r.activity), presentId: Number(r.presentId) || 0, otherId: Number(r.otherId) || 0 };
     if (!mock) return http.post(API.routing.restructurePreview, body);
     const ctx = mockActors(body);
     if (ctx.error) return fail(422, ctx.error);
@@ -154,28 +185,25 @@ export const routingService = {
     db.routings.filter((x) => x.active).forEach((x) => x.levels.filter((l) => l.approverId === anchor.id).forEach((l) => routings.push({
       routingId: x.routingId, level: l.level, businessId: x.businessId, business: desc(db.businesses, x.businessId), ou: desc(db.operatingUnits, x.ouId),
       prgCode: x.prgId, prGroup: desc(db.departments, x.prgId), docTypeName: desc(db.documentTypes, x.docType),
-      budgetFlag: x.budget, budgetName: x.budget === 1 ? 'Budgeted' : 'Unbudgeted', amount: l.amount,
+      budgetFlag: x.budget, budgetName: desc(db.budgetMaster, x.budget), amount: l.amount, ouId: x.ouId, docType: x.docType, lineId: x.lineId || 0, line: lineName(x.lineId), isDoa: true,
     })));
     const finished = (no) => db.forApproval.filter((f) => f.documentNo === no).every((f) => f.action === 2);
     const documents = db.forApproval.filter((f) => f.approverId === anchor.id && f.level > 0 && (
-      act === 4 ? f.action === 1 : act === 1 ? (f.action === null || f.action === 1) : (f.action === null && !finished(f.documentNo))
-    )).map((f) => ({ nfaId: f.nfaId, documentNo: f.documentNo, receivedOn: f.receivedOn,
+      act === 4 || act === 1 ? (f.action === null || f.action === 1) : (f.action === null && !finished(f.documentNo))
+    )).map((f) => ({ nfaId: f.nfaId, documentNo: f.documentNo, receivedOn: f.receivedOn, level: f.level, pending: f.action === 1, ...mockDocKeys(f.documentNo),
       status: f.action === 1 ? 'DOCUMENT PENDING WITH THE APPROVER' : 'DOCUMENT NOT YET REACHED TO APPROVER' }));
     return ok({ approverId: anchor.id, approverName: anchor.name.toUpperCase(), routings, documents });
   },
 
   /** Switch approver, step 2 (save) for the rows ticked in the two tables. */
-  restructureApply: (r, routings, documents) => {
-    const body = { activity: Number(r.activity), presentEmail: r.presentEmail.trim(), otherEmail: (r.otherEmail || '').trim(),
+  restructureApply: (r, routings, documents, amount = 0) => {
+    const body = { activity: Number(r.activity), presentId: Number(r.presentId) || 0, otherId: Number(r.otherId) || 0, amount: Number(amount) || 0,
       routings: routings.map((x) => ({ routingId: x.routingId, level: x.level })),
       documents: documents.map((x) => ({ nfaId: x.nfaId, documentNo: x.documentNo })) };
     if (!mock) return http.post(API.routing.restructureApply, body);
     const ctx = mockActors(body);
     if (ctx.error) return fail(422, ctx.error);
     const { anchor, present, other, act } = ctx;
-    if (act === 4 && db.forApproval.some((f) => f.approverId === anchor.id && f.action === 1)) {
-      return fail(422, 'The approver still has document(s) pending. The approver can be removed only when no document is pending with them.');
-    }
     if (!body.routings.length && (act === 4 || !body.documents.length)) return fail(400, 'Please select at least one row and try again.');
     const shift = (list, level) => list.forEach((x) => { if (x.level >= level) x.level += 1; });
 
@@ -199,7 +227,7 @@ export const routingService = {
       else {
         const at = act === 2 ? sel.level + 1 : sel.level;
         shift(rt.levels, at);
-        rt.levels.push({ level: at, approverId: present.id, amount: rt.levels[idx].amount });
+        rt.levels.push({ level: at, approverId: present.id, amount: body.amount });
       }
       rt.levels.sort((a, b) => a.level - b.level).forEach((l, i) => { l.level = i + 1; }); // MAINTAIN_RS_LEVEL
     });
@@ -207,13 +235,21 @@ export const routingService = {
   },
 };
 
+function mockDocKeys(no) {
+  const d = db.documents.find((x) => x.documentNo === no) || {};
+  const n = (...k) => Number(k.map((x) => d[x]).find((v) => v !== undefined) || 0);
+  const ouId = n('ouId', 'ou'); const prgCode = n('prgId', 'department'); const docType = n('docType', 'documentType'); const budgetFlag = n('budget');
+  return { ouId, ou: desc(db.operatingUnits, ouId), prgCode, prGroup: desc(db.departments, prgCode), docType, docTypeName: desc(db.documentTypes, docType), budgetFlag, budgetName: desc(db.budgetMaster, budgetFlag), lineId: 0, line: '' };
+}
+
 /** Mock counterpart of ResolveActorsAsync: who is the anchor (drives both tables) for each activity. */
-function mockActors({ activity: act, presentEmail, otherEmail }) {
+function mockActors({ activity: act, presentId, otherId }) {
+  const byId = (id) => db.users.find((u) => u.id === id);
   if (!(act >= 1 && act <= 4)) return { error: 'Please select a action and try again' };
-  const present = findUserByMail(presentEmail);
+  const present = byId(presentId);
   if (!present) return { error: 'Please check present user e-mail address and try again' };
   if (act === 4) return { act, present, anchor: present };
-  const other = findUserByMail(otherEmail);
+  const other = byId(otherId);
   if (!other) return { error: 'Please check new user e-mail address and try again' };
   if (other.id === present.id) return { error: 'Both e-mail addresses are the same, please check and try again' };
   return { act, present, other, anchor: act === 1 ? present : other };

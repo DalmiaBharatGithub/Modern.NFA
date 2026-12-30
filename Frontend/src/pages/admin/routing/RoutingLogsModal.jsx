@@ -7,7 +7,7 @@ import { routingService } from '../../../services/routingService';
 import { formatDateTime, formatLacs } from '../../../utils/formatters';
 
 const HEADER = [
-  ['business', 'Business'], ['ou', 'Operating Unit'], ['prGroup', 'PR Group'], ['docTypeName', 'Document Type'], ['line', 'Line'], ['budgetName', 'Budgeted / Unbudgeted'],
+  ['business', 'Business'], ['ou', 'Operating Unit'], ['prGroup', 'Department'], ['docTypeName', 'Document Type'], ['line', 'Line'], ['budgetName', 'Budgeted / Unbudgeted'],
 ];
 const ACTION_LABEL = { INSERT: 'Created', UPDATE: 'Changed (previous values)', DELETE: 'Removed' };
 

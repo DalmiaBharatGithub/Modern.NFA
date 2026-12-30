@@ -2,7 +2,7 @@
 export function downloadCsv(filename, columns, rows) {
   const esc = (v) => {
     let s = String(v ?? '');
-    if (/^[=+\-@]/.test(s)) s = "'" + s; // prevent CSV formula injection in Excel
+    if (/^[\s]*[=+\-@]/.test(s)) s = "'" + s; // prevent CSV formula injection in Excel
     return '"' + s.replace(/"/g, '""') + '"';
   };
   const lines = [columns.map((c) => esc(c.header)).join(',')]

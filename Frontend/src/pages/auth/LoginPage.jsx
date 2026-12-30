@@ -4,18 +4,18 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { appConfig } from '../../config/appConfig';
-import { ssoEnabled } from '../../config/authConfig';
 import { ROUTES } from '../../routes/routePaths';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
 import { Spinner } from '../../components/common/Loader';
 
 export default function LoginPage() {
   useDocumentTitle('Sign in');
-  const { loginLdap, loginSso, isAuthenticated, initialising, ssoError } = useAuth();
+  const { loginLdap, loginSso, isAuthenticated, initialising, ssoError, ssoEnabled } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   // Requirement: after login the landing page is always the Dashboard (not the originally requested page).
-  const target = ROUTES.DASHBOARD;
+  // The Android app has no dashboard: it opens the first of its three pages.
+  const target = appConfig.mobileApp ? '/' : ROUTES.DASHBOARD;
 
   const [form, setForm] = useState({ username: '', password: '' });
   const [errors, setErrors] = useState({});
@@ -106,7 +106,7 @@ export default function LoginPage() {
               <span>{busy === 'sso' ? 'Redirecting to Microsoft…' : 'SSO Login'}</span>
               <i className="fa-solid fa-chevron-right gate-sso-arrow" aria-hidden="true" />
             </button>
-            {!ssoEnabled && <p className="gate-hint"><i className="fa-solid fa-circle-info" />{appConfig.useMockApi ? 'SSO demo mode – set VITE_AZURE_CLIENT_ID / TENANT_ID to enable Microsoft Entra ID.' : 'SSO is not configured for this environment – use domain login.'}</p>}
+            {ssoEnabled === false && <p className="gate-hint"><i className="fa-solid fa-circle-info" />{appConfig.useMockApi ? 'SSO demo mode – no Microsoft sign-in in the demo.' : 'SSO is not set up on this server yet. Please use your network login below.'}</p>}
 
             <p className="gate-or"><span>or use your Dalmia network login</span></p>
 

@@ -6,10 +6,11 @@ import * as db from '../mocks/mockDb';
 
 const mock = appConfig.useMockApi;
 
-/** status: 9 = all, 1 = answered, 0 = unanswered, 2 = pre-closed (mpReview searchFunction_Review) */
+/** kind: 0 = peer, 1 = SME; raised: true = reviews I asked for. status: 9 = all, 1 = answered, 0 = unanswered, 2 = pre-closed (mpReview searchFunction_Review) */
 export const peerReviewService = {
   mine: (status = 9, filters = {}) => (mock
-    ? ok(db.peerReviews.filter((r) => (Number(status) === 9 || r.taskStatus === Number(status))
+    ? ok(db.peerReviews.filter((r) => r.kind === (filters.kind ?? r.kind) && !!r.raised === !!filters.raised && (!filters.questionId || r.questionId === Number(filters.questionId))
+        && (Number(status) === 9 || r.taskStatus === Number(status))
         && (!filters.documentNo || r.documentNo.endsWith(filters.documentNo))
         && (!filters.proposal || r.proposal.toLowerCase().includes(filters.proposal.toLowerCase()))))
     : http.get(API.review.mine, { status, ...filters })),

@@ -14,10 +14,16 @@ public interface ISchedulerService
     Task SetActiveAsync(CurrentUser by, long id, bool active, CancellationToken ct);
     Task DeleteAsync(CurrentUser by, long id, CancellationToken ct);
 
-    /// <summary>Run one job immediately (ignores the schedule); returns the run detail.</summary>
-    Task<string> RunNowAsync(long id, CancellationToken ct);
+    /// <summary>Starts a job in the background, whatever its schedule says; returns the first state of the run.</summary>
+    Task<JobRunDto> RunNowAsync(CurrentUser by, long id, CancellationToken ct);
+
+    /// <summary>State of the running or last run since the API was started; null = none.</summary>
+    JobRunDto? Progress(long id);
 
     Task<IReadOnlyList<ScheduledJobLogDto>> LogsAsync(long jobId, CancellationToken ct);
+
+    /// <summary>Task keys of a job, in run order.</summary>
+    Task<IReadOnlyList<string>> StepsAsync(long id, CancellationToken ct);
 
     /// <summary>Called by the background worker each tick: run every active job whose next run is due.</summary>
     Task RunDueAsync(CancellationToken ct);

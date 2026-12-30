@@ -13,11 +13,14 @@ const statusText = (x) => {
 };
 
 export const logService = {
+  /** Operating Units assigned to the user for a screen (all units for ADMIN / universal approvers). area: FIND | REPORT | DASHBOARD | ACTIVITY */
+  myUnits: (area) => (mock ? ok(db.operatingUnits.map((o) => ({ value: o.code, label: o.desc }))) : http.get(API.logs.myUnits, { area })),
+
   userContext: () => (mock ? ok({ userType: 4, unitApprover: 0, universalApprover: 1, ouId: 11, deptId: 201, defaultFY: '2026-27' }) : http.get(API.logs.userContext)),
 
   /** POST body mirrors legacy controlProperty (mstrSQL.getLogData) – all values are parameterised server-side. */
-  search: (f) => {
-    if (!mock) return http.post(API.logs.search, f);
+  search: (f, area = 'FIND') => {
+    if (!mock) return http.post(API.logs.search, { ...f, area });
     const inList = (list, v) => !list?.length || list.map(String).includes(String(v));
     const docNos = (f.documentNos || '').split(',').map((s) => s.trim()).filter(Boolean);
     return ok(db.documents.filter((x) =>

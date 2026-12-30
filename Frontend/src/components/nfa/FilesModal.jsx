@@ -22,7 +22,7 @@ export default function FilesModal({ documentNo, onClose }) {
         columns={[
           { key: 'serial', header: 'SLN' }, { key: 'description', header: 'Description' }, { key: 'fileName', header: 'File' },
           { key: 'createdOn', header: 'Date', render: (r) => formatDate(r.createdOn) },
-          { key: 'dl', header: '', sortable: false, className: 'text-end', render: (r) => <button className="btn btn-sm btn-outline-primary" onClick={() => attachmentService.download(r)}><i className="fa-solid fa-download" /></button> },
+          { key: 'dl', header: '', sortable: false, className: 'text-end', render: (r) => <button className="btn btn-sm btn-outline-primary" aria-label={`Download ${r.fileName}`} onClick={() => attachmentService.download(r).catch((e) => toast.error(e))}><i className="fa-solid fa-download" /></button> },
         ]} />
     </Modal>
   );

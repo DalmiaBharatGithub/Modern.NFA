@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { removeActiveContent } from '../../utils/sanitizeHtml';
 
 /**
  * Lightweight WYSIWYG HTML editor (Summernote-style) with a toolbar and an HTML-source toggle.
@@ -19,7 +20,7 @@ export default function HtmlEditor({ value = '', onChange, disabled = false }) {
 
   // Sync the editable surface when the value changes from outside (not on every keystroke).
   useEffect(() => {
-    if (!source && ref.current && ref.current.innerHTML !== (value || '')) ref.current.innerHTML = value || '';
+    if (!source && ref.current && ref.current.innerHTML !== (value || '')) ref.current.innerHTML = removeActiveContent(value);
   }, [value, source]);
 
   const emit = () => { if (ref.current) onChange?.(ref.current.innerHTML); };
@@ -27,7 +28,7 @@ export default function HtmlEditor({ value = '', onChange, disabled = false }) {
   const link = () => { const url = window.prompt('Link URL (https://...)'); if (url) { document.execCommand('createLink', false, url); emit(); } };
 
   return (
-    <div className={`border rounded ${disabled ? 'opacity-75' : ''}`}>
+    <div className={`border rounded ${disabled ? 'opacity-75' : ''}`} data-raw-input>
       <div className="d-flex flex-wrap gap-1 p-1 border-bottom bg-body-tertiary">
         {CMDS.map((c) => (
           <button key={c.cmd} type="button" className="btn btn-sm btn-light" title={c.title} disabled={disabled || source}

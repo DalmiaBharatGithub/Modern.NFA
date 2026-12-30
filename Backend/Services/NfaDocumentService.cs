@@ -21,10 +21,12 @@ public sealed class NfaDocumentService(
 {
     private static readonly string[] CommercialInitialsCs = ["CS", "PB", "CRM"];
 
-    public async Task<IReadOnlyList<NfaListItemDto>> MyDocumentsAsync(CurrentUser user, string screen, int? nfaType, CancellationToken ct)
+    public async Task<IReadOnlyList<NfaListItemDto>> MyDocumentsAsync(CurrentUser user, string screen, int? nfaType, bool custom, CancellationToken ct)
     {
         var s = await screens.ResolveAsync(screen, nfaType, ct);
-        return await queries.MyDocumentsAsync(user.UserId, s.NfaType, null, ct);
+        // General NFA and Custom NFA share the compose screen but never each other's documents.
+        var compose = screen.Equals(Forms.Compose, StringComparison.OrdinalIgnoreCase);
+        return await queries.MyDocumentsAsync(user.UserId, s.NfaType, null, ct, custom: compose ? custom : null);
     }
 
     public async Task<NfaDetailDto> DetailsAsync(CurrentUser user, string documentNo, CancellationToken ct)
@@ -54,6 +56,7 @@ public sealed class NfaDocumentService(
 
         var isCustom = await IsCustomAsync(r.DocType, ct);
         var isDoa = !isCustom && await IsDoaAsync(r.DocType, ct);
+        IReadOnlyList<ApprovalLevelDto> expected = [];
         if (submit && !isCustom)
         {
             var preview = await RoutingPreviewAsync(user, new RoutingPreviewQuery
@@ -61,19 +64,24 @@ public sealed class NfaDocumentService(
                 DocType = r.DocType, Budget = r.Budget, Cost = r.Cost, Screen = r.Screen,
                 Ou = r.SelectedOUs.Count > 0 ? string.Join(",", r.SelectedOUs) : null, Prg = r.Department,
             }, ct);
-            if (preview.Count == 0) throw new BusinessRuleException("Release strategy not present. No release strategy is allocated to you for this document type and budget. Please contact the administrator to allocate one.");
+            if (preview.Count == 0) throw new BusinessRuleException("Release strategy not present. " + (await WhyNotUsedAsync(user.UserId, r.DocType, r.Budget, ct) ?? "No release strategy is allocated to you for this document type and budget.") + " Please contact the administrator.");
+            expected = preview;
+
+            // The form blocks this as well; the server decides, because the approvers are chosen by their limits.
+            if (isDoa && await ResolveStrategyCodeAsync(user.UserId, r.DocType, r.Budget, ct) is { } doaCode
+                && await MaxAmountAsync(doaCode, ct) is > 0 and var max && cost > max)
+                throw new BusinessRuleException($"The cost is above the highest DoA limit ({max:0.##} Lacs) of this release strategy. The NFA cannot be submitted.");
 
             // A release strategy that contains any inactive approver is itself unusable for submission; the MDM member
             // must replace the inactive approver in the Release Strategy form first. (Read-only check; TRY_CONVERT-guarded.)
             var gateOus = (r.SelectedOUs.Count > 0 ? r.SelectedOUs : [user.OuId]).Where(i => i > 0).Distinct().Select(i => (long)i).ToList();
             if (gateOus.Count > 0)
             {
-                var ip = new DbParams().Add("B", user.BusinessId).Add("P", r.Department ?? user.PrgId).Add("D", r.DocType).Add("Bd", r.Budget);
-                var inOus = ip.AddList("O", gateOus);
+                // Only the strategy that is used: another strategy of the same combination does not matter.
+                var ip = new DbParams().Add("C", await ResolveStrategyCodeAsync(user.UserId, r.DocType, r.Budget, ct) ?? 0);
                 var inactive = await db.QueryAsync(
                     "SELECT TOP(1) LTRIM(RTRIM(U.NUM_USER_NAME)) NM FROM NFA_ROUTING A JOIN NFA_USER_MASTER U ON TRY_CONVERT(bigint, U.NUM_USER_ID) = TRY_CONVERT(bigint, A.NR_APPROVER_ID) " +
-                    $"WHERE A.NR_ACTIVE = 1 AND TRY_CONVERT(bigint, A.NR_BUSINESS) = @B AND TRY_CONVERT(bigint, A.NR_OU) IN ({inOus}) AND TRY_CONVERT(bigint, A.NR_PRG) = @P " +
-                    "AND TRY_CONVERT(bigint, A.NR_DOC_TYPE) = @D AND TRY_CONVERT(int, A.NR_BUDGET_FLAG) = @Bd AND ISNULL(U.NUM_USER_ACTIVE, 0) <> 1 ORDER BY A.NR_LEVEL",
+                    "WHERE A.NR_ACTIVE = 1 AND A.NR_CODE = @C AND ISNULL(U.NUM_USER_ACTIVE, 0) <> 1 ORDER BY A.NR_LEVEL",
                     rd => rd.Str("NM"), ip, ct: ct);
                 if (inactive.Count > 0)
                 {
@@ -87,11 +95,20 @@ public sealed class NfaDocumentService(
             }
         }
 
+        // Possible for users that came from HR4U with values that are not in the master tables yet.
+        if (user.BusinessId <= 0 || user.OuId <= 0 || user.PrgId <= 0)
+            throw new BusinessRuleException("Your business, operating unit or department is not set yet. Please ask the administrator to complete your user in User Maintenance.");
+
         if (documentNo is not null)
         {
             var existing = await queries.MasterAsync(documentNo, ct) ?? throw new NotFoundException($"NFA# {documentNo} was not found.");
             if (existing.UserId != user.UserId) throw new ForbiddenException("Only the initiator can modify this NFA.");
             if (existing.Status != DocStatus.Draft) throw new ConflictException("This NFA is already in the approval workflow and cannot be modified.");
+            // The value is fixed with the first submission, also when a document has the status of a draft again.
+            if (cost != existing.Cost && Convert.ToInt32(await db.ExecuteScalarAsync(
+                    "SELECT CASE WHEN EXISTS (SELECT 1 FROM NFA_FOR_APPROVAL WHERE NFA_DOCUMENT_NO = @Doc AND NFA_ACTION_DATE IS NOT NULL) " +
+                    "OR EXISTS (SELECT 1 FROM NFA_ACTION_APPROVERS WHERE NAA_DOCUMENT_NO = @Doc) THEN 1 ELSE 0 END", new { Doc = documentNo }, ct: ct) ?? 0) == 1)
+                throw new BusinessRuleException($"The NFA value ({existing.Cost:0.##} Lacs) cannot be changed after submission. Please create a new NFA for another value.");
         }
 
         var docStatus = documentNo is null ? (submit ? SaveMode.NewSubmit : SaveMode.NewDraft) : (submit ? SaveMode.UpdateSubmit : SaveMode.UpdateDraft);
@@ -130,13 +147,19 @@ public sealed class NfaDocumentService(
                 await s.ExecuteAsync("DELETE FROM NFA_FOR_APPROVAL WHERE NFA_DOCUMENT_NO = @Doc", new { Doc = no }, ct: ct);
             if (submit)
             {
+                var sid = isCustom ? null : await ResolveStrategyCodeAsync(user.UserId, r.DocType, r.Budget, ct);
+                var (department, strategyDepartment) = sid is null ? (0, 0) : await DepartmentsAsync(s, no, sid.Value, ct);
+                var otherDepartment = strategyDepartment > 0 && strategyDepartment != department;
+                // The procedure looks for the strategy with the department of the document. An allocated strategy may be for another department,
+                // so the document has that department while the procedure runs. Nobody sees it: it is all in one transaction.
+                if (otherDepartment) await SetDepartmentAsync(s, no, strategyDepartment, ct);
                 await CreateReleaseAsync(s, no, docStatus, initials, isCompose, isCustom, isDoa, user.UserName, ct);
+                if (otherDepartment) await SetDepartmentAsync(s, no, department, ct);
                 // Persist the Release Strategy ID on the document so it reads back from NDM_RELSTR_ID after submission.
-                if (!isCustom)
+                if (sid is not null)
                 {
-                    var sid = await ResolveStrategyCodeAsync(user.UserId, r.DocType, r.Budget, ct);
-                    if (sid is not null)
-                        await s.ExecuteAsync("UPDATE NFA_DOCUMENT_MASTER SET NDM_RELSTR_ID = @Sid WHERE NDM_DOCUMENT_NO = @Doc", new { Sid = sid.Value, Doc = no }, ct: ct);
+                    await EnsureApproversAsync(s, no, user.UserId, sid.Value, otherDepartment, expected, ct);
+                    await s.ExecuteAsync("UPDATE NFA_DOCUMENT_MASTER SET NDM_RELSTR_ID = @Sid WHERE NDM_DOCUMENT_NO = @Doc", new { Sid = sid.Value, Doc = no }, ct: ct);
                 }
             }
 
@@ -150,8 +173,11 @@ public sealed class NfaDocumentService(
                 await WorkflowAudit.LogAsync(s, no, WorkflowAudit.Created, $"Document created by {user.UserName}.",
                     user.UserId, newStatus: submit ? "Submitted" : "Draft", stage: "Creation", ct: ct);
             if (submit)
+            {
                 await WorkflowAudit.LogAsync(s, no, WorkflowAudit.Submitted, $"Document submitted by {user.UserName} for approval.",
                     user.UserId, prevStatus: "Draft", newStatus: "Under Approval", stage: "Submit", ct: ct);
+                await AutoApproveCreatorAsync(s, no, user, ct);
+            }
             return no;
         }, ct: ct);
 
@@ -182,6 +208,30 @@ public sealed class NfaDocumentService(
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { logger.LogError(ex, "Push for submitted NFA {Doc} failed", documentNo); }
+    }
+
+    /// <summary>
+    /// The creator is also the first approver: level 1 is approved with the submission and the NFA goes to the next approver.
+    /// The creator alone can never complete an approval, so a route without anybody else is refused.
+    /// </summary>
+    internal static async Task AutoApproveCreatorAsync(IDbSession s, string no, CurrentUser creator, CancellationToken ct)
+    {
+        var rows = await s.QueryAsync(
+            "SELECT NFA_ID, NFA_APPROVER_ID, NFA_APPROVER_LEVEL FROM NFA_FOR_APPROVAL WHERE NFA_DOCUMENT_NO = @Doc AND NFA_APPROVER_LEVEL > 0 ORDER BY NFA_APPROVER_LEVEL, NFA_ID",
+            r => (Id: r.Long("NFA_ID"), Approver: r.Long("NFA_APPROVER_ID"), Level: r.Int("NFA_APPROVER_LEVEL")), new { Doc = no }, ct: ct);
+        if (rows.Count == 0 || rows[0].Approver != creator.UserId) return;
+        if (rows.All(r => r.Approver == creator.UserId)) throw new BusinessRuleException("You are the only approver of this NFA. Please add another approver, or ask the administrator to correct the release strategy.");
+
+        var next = rows[1];
+        await ActionComment(s, "Approve", creator.UserId, "Approved automatically: the creator is the first approver.", no, ct);
+        await s.ExecuteAsync(
+            "UPDATE NFA_FOR_APPROVAL SET NFA_ACTION_FLAG = 2, NFA_RECEIVE_DATE = ISNULL(NFA_RECEIVE_DATE, GETDATE()), NFA_ACTION_DATE = GETDATE(), NFA_CHANGE_MODE = 0 WHERE NFA_DOCUMENT_NO = @Doc AND NFA_ID = @Id",
+            new { Doc = no, rows[0].Id }, ct: ct);
+        await s.ExecuteAsync(
+            "UPDATE NFA_FOR_APPROVAL SET NFA_ACTION_FLAG = 1, NFA_RECEIVE_DATE = GETDATE(), NFA_ACTION_DATE = NULL, NFA_CHANGE_MODE = 0 WHERE NFA_DOCUMENT_NO = @Doc AND NFA_ID = @Id",
+            new { Doc = no, next.Id }, ct: ct);
+        await WorkflowAudit.LogAsync(s, no, WorkflowAudit.Approved, $"Level {rows[0].Level} approved automatically: {creator.UserName} is the creator and the first approver.",
+            creator.UserId, creator.UserId, next.Approver, prevStatus: "Under Approval", newStatus: "Under Approval", stage: $"L{rows[0].Level} auto-approval", ct: ct);
     }
 
     /// <summary>
@@ -225,8 +275,15 @@ public sealed class NfaDocumentService(
             "SELECT TOP(1) NFA_ID FROM NFA_FOR_APPROVAL WHERE NFA_ACTION_FLAG = 1 AND NFA_APPROVER_ID = @Uid AND NFA_DOCUMENT_NO = @Doc",
             new { Uid = user.UserId, Doc = documentNo }, ct: ct) ?? 0);
         if (nfaId <= 0) throw new ConflictException("This NFA is not pending with you for a reply.");
-        var reply = r.ReplyText.Trim();
+        var reply = ReviewText.Require(r.ReplyText, "reply");
         var subject = (string.IsNullOrWhiteSpace(r.Subject) ? r.Title : r.Subject)?.Trim() ?? m.ProposalText;
+        if (m.UserId == user.UserId)
+        {
+            // The approvers were chosen for this type, plan and cost and stay the same after a return.
+            if ((r.DocType > 0 && r.DocType != m.DocType) || (r.Budget > 0 && m.Budget > 0 && r.Budget != m.Budget && !await IsCustomAsync(m.DocType, ct)))
+                throw new BusinessRuleException("Document type and plan of a returned NFA cannot be changed, because its approvers depend on them. Please create a new NFA.");
+            r.Cost = await ApproverChanges.FixedCostAsync(queries, m, r.Cost, ct);
+        }
 
         var returned = await db.InTransactionAsync(async s =>
         {
@@ -235,63 +292,20 @@ public sealed class NfaDocumentService(
                 // Initiator may revise the form while replying (reply_DIVCP posts the page first).
                 await s.ExecuteAsync("UPDATE_NFA_MASTER", new DbParams()
                     .Add("NDM_DOCUMENT_NO", documentNo).Add("NDM_PROPOSAL_TEXT", subject).Add("NDM_BUDGET", r.Budget > 0 ? r.Budget : m.Budget)
-                    .Add("NDM_DOCUMENT_TYPE", r.DocType > 0 ? r.DocType : m.DocType).Add("NDM_PROPOSAL_COST", r.Cost is null ? m.Cost : NfaFieldMap.ParseCost(r.Cost))
+                    .Add("NDM_DOCUMENT_TYPE", r.DocType > 0 ? r.DocType : m.DocType).Add("NDM_PROPOSAL_COST", m.Cost)
                     .Add("NDM_REF_PRPOPOSAL", r.LinkedProposal ?? m.LinkedProposal).Add("NDM_CH_LOGIN", user.UserName).Add("NDM_GL_FLAG", r.GainFlag),
                     CommandType.StoredProcedure, ct);
                 await WriteFieldsAsync(s, documentNo, r, ct);
             }
 
-            var next = await NextApproverAsync(s, documentNo, ct);
-            // Unwind the return chain on resubmit. A document can be returned down several steps
-            // (e.g. Shishir -> Nayak -> creator). The revised document must go back to the approver who
-            // started the chain (the highest-level returner, Shishir) for real approval, while the
-            // intermediate returners who merely passed it down (Nayak) are auto-approved and logged.
-            var chain = await s.QueryAsync(
-                "SELECT DISTINCT F.NFA_ID, F.NFA_APPROVER_ID, F.NFA_APPROVER_LEVEL " +
-                "FROM NFA_ACTION_APPROVERS NA " +
-                "JOIN NFA_FOR_APPROVAL F ON F.NFA_DOCUMENT_NO = NA.NAA_DOCUMENT_NO AND F.NFA_APPROVER_ID = NA.NAA_USER_ID AND F.NFA_APPROVER_LEVEL > 0 " +
-                "WHERE NA.NAA_DOCUMENT_NO = @Doc AND NA.NAA_ACTIVE IN (1,2) AND UPPER(ISNULL(NA.NAA_ACTION,'')) LIKE '%RETURN%'",
-                r => (NfaId: r.Long("NFA_ID"), ApproverId: r.Long("NFA_APPROVER_ID"), Level: r.Int("NFA_APPROVER_LEVEL")),
-                new { Doc = documentNo }, ct: ct);
-            if (chain.Count > 0)
-            {
-                var target = chain.OrderByDescending(c => c.Level).First();   // the top returner — gets the document
-                next = (target.NfaId, target.ApproverId);
-                foreach (var mid in chain.Where(c => c.ApproverId != target.ApproverId))
-                {
-                    // Auto-approve the intermediate approver who only relayed the return downward.
-                    await s.ExecuteAsync(
-                        "UPDATE NFA_FOR_APPROVAL SET NFA_ACTION_FLAG = 2, NFA_ACTION_DATE = GETDATE(), NFA_RECEIVE_DATE = ISNULL(NFA_RECEIVE_DATE, GETDATE()), NFA_CHANGE_MODE = 0 WHERE NFA_DOCUMENT_NO = @Doc AND NFA_ID = @Id",
-                        new { Doc = documentNo, Id = mid.NfaId }, ct: ct);
-                    await WorkflowAudit.LogAsync(s, documentNo, WorkflowAudit.Approved,
-                        $"Approval auto-completed for the intermediate approver (level {mid.Level}) on resubmit; the creator's revision was returned through them.",
-                        user.UserId, mid.ApproverId, target.ApproverId, prevStatus: "Returned", newStatus: "Under Approval", stage: $"L{mid.Level} auto-approval", ct: ct);
-                }
-                // Resolve the intermediate return entries (the entry addressed to this user is resolved below).
-                await s.ExecuteAsync(
-                    "UPDATE NFA_ACTION_APPROVERS SET NAA_ACTIVE = 3, NAA_RETURN_STATUS = 'CLOSED', NAA_CLOSED_DATE = ISNULL(NAA_CLOSED_DATE, GETDATE()) " +
-                    "WHERE NAA_DOCUMENT_NO = @Doc AND NAA_ACTIVE IN (1,2) AND NAA_RETURN_TO <> @Uid AND UPPER(ISNULL(NAA_ACTION,'')) LIKE '%RETURN%'",
-                    new { Doc = documentNo, Uid = user.UserId }, ct: ct);
-            }
-            await ActionComment(s, "Approve", user.UserId, reply, documentNo, ct);
-            await s.ExecuteAsync(
-                "UPDATE NFA_ACTION_APPROVERS SET NAA_ACTIVE = 2, NAA_REPLY = @Reply, NAA_ACTION = 'INITIATOR', NAA_REPLY_DATE = GETDATE(), NAA_ATTACHMENT_ID = 0, " +
-                "NAA_RETURN_STATUS = 'CLOSED', NAA_CLOSED_DATE = GETDATE() " +
-                "WHERE NAA_ACTIVE = 1 AND NAA_DOCUMENT_NO = @Doc AND NAA_RETURN_TO = @Uid",
-                new DbParams().Add("Reply", reply, DbType.AnsiString, -1).Add("Doc", documentNo).Add("Uid", user.UserId), ct: ct);
+            // Back to the approver who started the return chain, or to the one the creator chose; the others are bypassed.
+            var answer = await ReturnFlow.AnswerAsync(s, documentNo, user, nfaId, reply, r.ResubmitToId, ct);
             await s.ExecuteAsync(
                 "UPDATE NFA_ATTACHEMENTS SET NA_TEMP_FLAG = 1, NA_DOCUMENT_NO = @Doc WHERE NA_DOCUMENT_NO = '0' AND NA_TYPE = @Type AND CR_LOGIN = @Login",
                 new { Doc = documentNo, Type = AttachmentType.ReplyAttachment, Login = user.UserName }, ct: ct);
-            await s.ExecuteAsync(
-                "UPDATE NFA_FOR_APPROVAL SET NFA_ACTION_DATE = GETDATE(), NFA_ACTION_FLAG = 2, NFA_CHANGE_MODE = 0 WHERE NFA_DOCUMENT_NO = @Doc AND NFA_ID = @Id AND NFA_APPROVER_ID = @Uid",
-                new { Doc = documentNo, Id = nfaId, Uid = user.UserId }, ct: ct);
-            if (next is { } n)
-                await s.ExecuteAsync(
-                    "UPDATE NFA_FOR_APPROVAL SET NFA_RECEIVE_DATE = GETDATE(), NFA_ACTION_DATE = NULL, NFA_ACTION_FLAG = 1, NFA_CHANGE_MODE = 0 WHERE NFA_DOCUMENT_NO = @Doc AND NFA_ID = @Id AND NFA_APPROVER_ID = @Aid",
-                    new { Doc = documentNo, Id = n.NfaId, Aid = n.ApproverId }, ct: ct);
-            await WorkflowAudit.LogAsync(s, documentNo, WorkflowAudit.Resubmitted,
-                $"Document resubmitted by {user.UserName} for approval.",
-                user.UserId, user.UserId, next is { } nn ? nn.ApproverId : (long?)null,
+            await ReturnLog.AnsweredAsync(s, documentNo, ReturnLog.Resubmit, user.UserId, answer, reply, ct);
+            await WorkflowAudit.LogAsync(s, documentNo, WorkflowAudit.Resubmitted, $"Document resubmitted by {user.UserName}{answer.Describe()}",
+                user.UserId, user.UserId, answer.Next?.ApproverId,
                 prevStatus: "Returned", newStatus: "Under Approval", remarks: reply, stage: "Resubmit", ct: ct);
             return Convert.ToInt32(await s.ExecuteScalarAsync(
                 "SELECT COUNT(1) FROM NFA_ACTION_APPROVERS WHERE NAA_ACTIVE IN (1,2) AND NAA_DOCUMENT_NO = @Doc AND NAA_RETURN_TO = @Uid",
@@ -326,9 +340,9 @@ public sealed class NfaDocumentService(
             "E.NDS_DESCRIPTION, CAST(C.NFA_RECEIVE_DATE AS VARCHAR(11)) NFA_RECEIVE_DATE, CAST(C.NFA_ACTION_DATE AS VARCHAR(11)) NFA_ACTION_DATE, " +
             "ISNULL(C.NFA_ACTION_FLAG,0) FLAG, ISNULL(C.NFA_CHANGE_MODE,0) CHG, " +
             "CASE WHEN C.NFA_RECEIVE_DATE IS NULL THEN NULL WHEN C.NFA_ACTION_DATE IS NULL THEN DATEDIFF(DAY, C.NFA_RECEIVE_DATE, GETDATE()) ELSE DATEDIFF(DAY, C.NFA_RECEIVE_DATE, C.NFA_ACTION_DATE) END AGE, " +
-            // DoA limit for the approver, taken from the release strategy that matches the document's routing keys.
+            // DoA limit for the approver: from the strategy stored on the document, for old documents from the strategy with the same keys.
             "(SELECT MAX(RT.NR_AMOUNT) FROM NFA_ROUTING RT WHERE RT.NR_ACTIVE = 1 AND RT.NR_APPROVER_ID = C.NFA_APPROVER_ID " +
-            "   AND RT.NR_BUSINESS = D.NDM_BUSINESS AND RT.NR_OU = D.NDM_OU AND RT.NR_PRG = D.NDM_PR_GROUP AND RT.NR_DOC_TYPE = D.NDM_DOCUMENT_TYPE AND RT.NR_BUDGET_FLAG = D.NDM_BUDGET) DOA, " +
+            "   AND (RT.NR_CODE = D.NDM_RELSTR_ID OR (ISNULL(D.NDM_RELSTR_ID, 0) = 0 AND RT.NR_BUSINESS = D.NDM_BUSINESS AND RT.NR_OU = D.NDM_OU AND RT.NR_PRG = D.NDM_PR_GROUP AND RT.NR_DOC_TYPE = D.NDM_DOCUMENT_TYPE AND RT.NR_BUDGET_FLAG = D.NDM_BUDGET))) DOA, " +
             "dbo.GET_APPROVAL_COMMENTS(C.NFA_DOCUMENT_NO, B.NUM_USER_ID) NAC_COMMENTS " +
             "FROM NFA_USER_MASTER B, NFA_FOR_APPROVAL C, NFA_DOCUMENT_STATUS E, NFA_DOCUMENT_MASTER D " +
             "WHERE B.NUM_USER_ID = C.NFA_APPROVER_ID AND ISNULL(C.NFA_ACTION_FLAG,0) = E.NDS_CODE AND D.NDM_DOCUMENT_NO = C.NFA_DOCUMENT_NO AND C.NFA_DOCUMENT_NO = @Doc AND C.NFA_APPROVER_LEVEL > 0 " +
@@ -399,12 +413,15 @@ public sealed class NfaDocumentService(
     /// Resolves the Release Strategy ID (NFA_ROUTING.NR_CODE) that applies to this user for a document type and budget,
     /// from the user's business / OU / PRG (same resolution as RoutingInfoAsync). Null when no strategy is maintained
     /// ("Release strategy not present"). This is the value shown on the compose form as the Release Strategy ID.
+    /// Several strategies can exist for one combination (copies for other lines): the one allocated to the user is taken.
+    /// An allocated strategy may be for another department of the same unit; without an allocation the department must be the same.
     /// </summary>
     private async Task<long?> ResolveStrategyCodeAsync(long userId, int docType, int budget, CancellationToken ct)
     {
         var code = await db.ExecuteScalarAsync(
-            "SELECT TOP(1) R.NR_CODE FROM NFA_ROUTING R JOIN NFA_USER_MASTER U ON R.NR_BUSINESS = U.NUM_USER_BUSINESS AND R.NR_OU = U.NUM_USER_OU AND R.NR_PRG = U.NUM_USER_PRG " +
-            "WHERE U.NUM_USER_ID = @U AND R.NR_DOC_TYPE = @D AND R.NR_BUDGET_FLAG = @Bd AND R.NR_ACTIVE = 1 ORDER BY R.NR_LEVEL",
+            "SELECT TOP(1) R.NR_CODE FROM NFA_ROUTING R JOIN NFA_USER_MASTER U ON " + SameUnit +
+            "WHERE U.NUM_USER_ID = @U AND TRY_CONVERT(bigint, R.NR_DOC_TYPE) = @D AND TRY_CONVERT(int, R.NR_BUDGET_FLAG) = @Bd AND R.NR_ACTIVE = 1 " +
+            $"AND ({SameDepartment} OR {AllocationState.Rank} < 3) ORDER BY {AllocationState.Rank}, CASE WHEN {SameDepartment} THEN 0 ELSE 1 END, R.NR_CODE DESC",
             new DbParams().Add("U", userId).Add("D", docType).Add("Bd", budget), ct: ct);
         return code is null or DBNull ? null : Convert.ToInt64(code);
     }
@@ -413,11 +430,51 @@ public sealed class NfaDocumentService(
     private async Task<bool> IsMappedAsync(long userId, long code, CancellationToken ct)
     {
         var hit = await db.ExecuteScalarAsync(
-            "SELECT TOP(1) 1 FROM NFA_USER_RELEASE_PLANS WHERE ISNULL(NURP_ACTIVE, 1) = 1 " +
-            "AND TRY_CONVERT(bigint, NURP_CODE) = @C AND TRY_CONVERT(bigint, NURP_USER) = @U",
+            $"SELECT TOP(1) {AllocationState.Rank} RNK FROM NFA_ROUTING R JOIN NFA_USER_MASTER U ON U.NUM_USER_ID = @U WHERE R.NR_CODE = @C AND R.NR_ACTIVE = 1",
             new DbParams().Add("C", code).Add("U", userId), ct: ct);
-        return hit is not null and not DBNull;
+        return hit is not null and not DBNull && Convert.ToInt32(hit) < 3;
     }
+
+    private const string SameUnit =
+        "TRY_CONVERT(bigint, R.NR_BUSINESS) = TRY_CONVERT(bigint, U.NUM_USER_BUSINESS) AND TRY_CONVERT(bigint, R.NR_OU) = TRY_CONVERT(bigint, U.NUM_USER_OU) ";
+    private const string SameDepartment = "TRY_CONVERT(bigint, R.NR_PRG) = TRY_CONVERT(bigint, U.NUM_USER_PRG)";
+
+    /// <summary>A strategy is allocated to the user for this type and plan, but cannot be used: the reason. null = nothing is allocated.</summary>
+    private async Task<string?> WhyNotUsedAsync(long userId, int docType, int budget, CancellationToken ct)
+    {
+        var all = (await AllocationState.LoadAsync(db, userId, ct)).Where(a => a.DocType == docType).ToList();
+        if (all.FirstOrDefault(a => a.Budget == budget && a.Problem is not null) is { } a) return $"Release strategy {a.Code} is allocated to you, but it is not used: {a.Problem}.";
+        return all.Count > 0 && all.All(x => x.Budget != budget && x.Budget is 1 or 2)
+            ? $"Release strategy {all[0].Code} is allocated to you for this type, but only for the plan {(all[0].Budget == 1 ? "Budgeted" : "Non-Budgeted")}." : null;
+    }
+
+    /// <summary>
+    /// The approvers are written by a stored procedure that does not know the allocation. When several strategies exist for the combination of the
+    /// creator it can take the wrong one; the NFA is then not submitted, because it would go to other approvers than the form shows.
+    /// </summary>
+    private static async Task EnsureApproversAsync(IDbSession s, string no, long userId, long code, bool otherDepartment, IReadOnlyList<ApprovalLevelDto> expected, CancellationToken ct)
+    {
+        var other = Convert.ToInt64(await s.ExecuteScalarAsync(
+            "SELECT ISNULL(MAX(R.NR_CODE), 0) FROM NFA_ROUTING R JOIN NFA_ROUTING X ON X.NR_CODE = @C AND X.NR_ACTIVE = 1 AND TRY_CONVERT(bigint, X.NR_BUSINESS) = TRY_CONVERT(bigint, R.NR_BUSINESS) AND TRY_CONVERT(bigint, X.NR_OU) = TRY_CONVERT(bigint, R.NR_OU) " +
+            "AND TRY_CONVERT(bigint, X.NR_PRG) = TRY_CONVERT(bigint, R.NR_PRG) AND TRY_CONVERT(bigint, X.NR_DOC_TYPE) = TRY_CONVERT(bigint, R.NR_DOC_TYPE) AND TRY_CONVERT(int, X.NR_BUDGET_FLAG) = TRY_CONVERT(int, R.NR_BUDGET_FLAG) " +
+            "WHERE R.NR_ACTIVE = 1 AND R.NR_CODE <> @C", new { C = code }, ct: ct) ?? 0L);
+        if (other == 0 && !otherDepartment) return;
+        var written = await s.QueryAsync("SELECT NFA_APPROVER_ID FROM NFA_FOR_APPROVAL WHERE NFA_DOCUMENT_NO = @Doc AND NFA_APPROVER_LEVEL > 0 AND NFA_APPROVER_ID <> @U ORDER BY NFA_APPROVER_LEVEL",
+            r => r.Long("NFA_APPROVER_ID"), new { Doc = no, U = userId }, ct: ct);
+        if ((written.Count == 0 && !otherDepartment) || written.SequenceEqual(expected.Select(x => x.Id))) return;
+        if (otherDepartment)
+            throw new BusinessRuleException($"The NFA was not submitted: release strategy {code} is for another department, and the database did not write its approvers. Please inform the administrator: the stored procedure CREATE_NFA_FOR_APPROVAL has to be checked.");
+        else
+            throw new BusinessRuleException($"The NFA was not submitted: release strategies {code} and {other} exist for the same unit, department, type and plan, and the database chose other approvers than strategy {code}. Please ask the administrator to deactivate the strategy that is not needed.");
+    }
+
+    /// <summary>Department of the document and of the release strategy.</summary>
+    private static async Task<(int Document, int Strategy)> DepartmentsAsync(IDbSession s, string no, long code, CancellationToken ct) =>
+        (await s.QueryAsync("SELECT TOP(1) ISNULL(TRY_CONVERT(int, D.NDM_PR_GROUP), 0) DP, ISNULL(TRY_CONVERT(int, R.NR_PRG), 0) SP FROM NFA_DOCUMENT_MASTER D JOIN NFA_ROUTING R ON R.NR_CODE = @C AND R.NR_ACTIVE = 1 WHERE D.NDM_DOCUMENT_NO = @Doc",
+            r => (r.Int("DP"), r.Int("SP")), new { C = code, Doc = no }, ct: ct)).FirstOrDefault();
+
+    private static Task<int> SetDepartmentAsync(IDbSession s, string no, int department, CancellationToken ct) =>
+        s.ExecuteAsync("UPDATE NFA_DOCUMENT_MASTER SET NDM_PR_GROUP = @P WHERE NDM_DOCUMENT_NO = @Doc", new { P = department, Doc = no }, ct: ct);
 
     private async Task<decimal?> MaxAmountAsync(long code, CancellationToken ct)
     {
@@ -445,10 +502,10 @@ public sealed class NfaDocumentService(
         // mapped returns a BLANK id with Allocated=false, so the UI shows blank + "present, however not mapped to the
         // user". No strategy at all -> blank with Allocated=true -> "not present".
         var combination = await ResolveStrategyCodeAsync(user.UserId, q.DocType, q.Budget, ct);
-        if (combination is null) return new RoutingInfoDto(null, null, isDoa, Allocated: true);
+        if (combination is null) return new RoutingInfoDto(null, null, isDoa, Allocated: true, Reason: await WhyNotUsedAsync(user.UserId, q.DocType, q.Budget, ct));
         if (await IsMappedAsync(user.UserId, combination.Value, ct))
             return new RoutingInfoDto(combination, await MaxAmountAsync(combination.Value, ct), isDoa, Allocated: true);
-        return new RoutingInfoDto(null, null, isDoa, Allocated: false);
+        return new RoutingInfoDto(null, null, isDoa, Allocated: false, Reason: await WhyNotUsedAsync(user.UserId, q.DocType, q.Budget, ct));
     }
 
     /// <summary>
@@ -513,6 +570,18 @@ public sealed class NfaDocumentService(
                 r.StrOrNull("REV_USER"), r.StrOrNull("NPR_REVIEWER_COMMENTS")?.Replace('^', '\'')),
             new { Doc = documentNo }, ct: ct);
 
+    public async Task<IReadOnlyList<ReturnLogDto>> ReturnLogAsync(string documentNo, CancellationToken ct) =>
+        await db.QueryAsync(
+            "SELECT L.NRL_ID, L.NRL_CYCLE, L.NRL_ACTION, L.NRL_BY_NAME, L.NRL_TO_NAME, L.NRL_REMARK, L.NRL_INITIAL_NAME, L.NRL_SKIPPED_NAMES, CONVERT(VARCHAR, L.NRL_DATE, 120) NRL_DATE, " +
+            "(SELECT MAX(F.NFA_APPROVER_LEVEL) FROM NFA_FOR_APPROVAL F WHERE F.NFA_DOCUMENT_NO = L.NRL_DOCUMENT_NO AND F.NFA_APPROVER_ID = L.NRL_BY) BY_LEVEL " +
+            "FROM NFA_RETURN_LOG L WHERE L.NRL_DOCUMENT_NO = @Doc ORDER BY L.NRL_ID",
+            r => new ReturnLogDto(r.Long("NRL_ID"), r.Int("NRL_CYCLE"), r.Str("NRL_ACTION"), r.Str("NRL_BY_NAME"), r.IntN("BY_LEVEL"), r.StrOrNull("NRL_TO_NAME"),
+                PlainText.FromHtml(r.Text("NRL_REMARK")).Replace('^', '\''), r.StrOrNull("NRL_INITIAL_NAME"), r.StrOrNull("NRL_SKIPPED_NAMES"), r.Str("NRL_DATE")),
+            new { Doc = documentNo }, ct: ct);
+
+    public Task<ReturnChainDto> ReturnChainAsync(CurrentUser user, string documentNo, CancellationToken ct) =>
+        ReturnFlow.DescribeAsync(db, documentNo, user.UserId, ct);
+
     public async Task<DocumentActivityDto> ActivityAsync(string documentNo, CancellationToken ct)
     {
         var doc = documentNo.Trim();
@@ -553,6 +622,11 @@ public sealed class NfaDocumentService(
         if (row.Name is null) throw new ConflictException("A reminder can only be sent to the approver currently holding the document.");
         if (string.IsNullOrWhiteSpace(row.Mail)) throw new ConflictException($"No e-mail address is configured for {row.Name}.");
 
+        var recent = Convert.ToInt32(await db.ExecuteScalarAsync(
+            "SELECT COUNT(1) FROM NFA_WORKFLOW_AUDIT WHERE NWA_DOCUMENT_NO = @Doc AND NWA_EVENT = @Event AND NWA_TO_USER = @Aid AND NWA_DATE > DATEADD(HOUR, -1, GETDATE())",
+            new { Doc = documentNo, Event = WorkflowAudit.Reminder, Aid = approverId }, ct: ct) ?? 0);
+        if (recent > 0) throw new ConflictException($"{row.Name} was reminded less than an hour ago. Please try again later.");
+
         var tokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["DocumentNo"] = documentNo,
@@ -590,6 +664,16 @@ public sealed class NfaDocumentService(
     {
         if (approvers.Count == 0) throw new BadRequestException("Please select at least one approver and try again.");
         if (approvers.Select(a => a.Lvl).Distinct().Count() != approvers.Count) throw new BadRequestException("Approval levels must be unique.");
+        // The creator may be the first approver (approved automatically on submission), never a later one and never the only one.
+        var first = approvers.MinBy(a => a.Lvl)!;
+        if (approvers.Any(a => a.Id == user.UserId && a != first)) throw new BusinessRuleException("You can only be the first approver of your own NFA.");
+        if (first.Id == user.UserId && approvers.Count == 1) throw new BusinessRuleException("Please add another approver: you cannot approve your own NFA alone.");
+        if (approvers.Select(a => a.Id).Distinct().Count() != approvers.Count) throw new BadRequestException("An approver can be selected only once.");
+        if (documentNo is not null)
+        {
+            var m = await queries.MasterAsync(documentNo, ct) ?? throw new NotFoundException($"NFA# {documentNo} was not found.");
+            if (m.UserId != user.UserId) throw new ForbiddenException("Only the initiator can choose the approvers of this NFA.");
+        }
         await db.InTransactionAsync(async s =>
         {
             // btnCreate_Custome_Apvr_Click: pending (NCR_ACTIVE = 0) custom routing of this creator is replaced.
@@ -609,18 +693,18 @@ public sealed class NfaDocumentService(
     public async Task<ReportDto> ReportAsync(string documentNo, CancellationToken ct)
     {
         var head = await db.QueryFirstOrDefaultAsync(
-            "SELECT A.NDM_DOCUMENT_NO, A.NDM_PROPOSAL_TEXT, A.NDM_DOC_YEAR, A.NDM_PROPOSAL_COST, A.NDM_REF_PRPOPOSAL, C.NB_DESC, D.NOU_OU_DESC, E.NPG_DESC, F.NDT_DESC, " +
+            "SELECT A.NDM_DOCUMENT_NO, A.NDM_PROPOSAL_TEXT, A.NDM_DOC_YEAR, A.NDM_PROPOSAL_COST, A.NDM_REF_PRPOPOSAL, C.NB_DESC, D.NOU_OU_DESC, E.DEP_NAME, F.NDT_DESC, " +
             "A.NDM_CR_LOGIN, CONVERT(VARCHAR(11), A.NDM_CR_DATE, 100) NDM_CR_DATE, ISNULL(G.ND_DESC,'') ND_DESC, " +
             "(CASE WHEN A.NDM_BUDGET = 1 THEN 'Budgeted' WHEN A.NDM_BUDGET = 2 THEN 'Unbudgeted' ELSE '' END) NDM_BUDGET_NM " +
             "FROM NFA_DOCUMENT_MASTER A JOIN NFA_BUSINESS C ON A.NDM_BUSINESS = C.NB_CODE JOIN NFA_OPERATING_UNITS D ON A.NDM_OU = D.NOU_CODE " +
-            "JOIN NFA_PR_GROUP E ON A.NDM_PR_GROUP = E.NPG_CODE JOIN NFA_DOCUMENT_TYPE F ON A.NDM_DOCUMENT_TYPE = F.NDT_CODE " +
+            "LEFT JOIN NFA_V_DEPARTMENT E ON A.NDM_PR_GROUP = E.DEP_CODE JOIN NFA_DOCUMENT_TYPE F ON A.NDM_DOCUMENT_TYPE = F.NDT_CODE " +
             "JOIN NFA_USER_MASTER H ON A.NDM_USER_ID = H.NUM_USER_ID LEFT JOIN NFA_DESIGNATION G ON G.ND_CODE = H.NUM_DESIGNATION WHERE A.NDM_DOCUMENT_NO = @Doc",
             r => (Title: r.Text("NDM_PROPOSAL_TEXT"), Sections: new List<string[]>
             {
                 new[] { "NFA Number", r.Str("NDM_DOCUMENT_NO") }, new[] { "NFA Type", r.Str("NDT_DESC") },
                 new[] { "Cost (Lacs ₹)", r.Dec("NDM_PROPOSAL_COST").ToString("0.00") }, new[] { "Financial Year", r.Str("NDM_DOC_YEAR") },
                 new[] { "Budget", r.Str("NDM_BUDGET_NM") }, new[] { "Business", r.Str("NB_DESC") }, new[] { "Operating Unit", r.Str("NOU_OU_DESC") },
-                new[] { "Department", r.Str("NPG_DESC") }, new[] { "Linked Proposal", r.Str("NDM_REF_PRPOPOSAL") },
+                new[] { "Department", r.Str("DEP_NAME") }, new[] { "Linked Proposal", r.Str("NDM_REF_PRPOPOSAL") },
                 new[] { "Initiated By", $"{r.Str("NDM_CR_LOGIN")} {(r.Str("ND_DESC").Length > 0 ? "(" + r.Str("ND_DESC") + ")" : "")}".Trim() },
                 new[] { "Initiated On", r.Str("NDM_CR_DATE") },
             }), new { Doc = documentNo }, ct: ct);
@@ -636,13 +720,13 @@ public sealed class NfaDocumentService(
         var body = new StringBuilder();
         foreach (var (field, value) in fields)
             if (labels.TryGetValue(field, out var label) && !string.IsNullOrWhiteSpace(value))
-                body.Append("<h4>").Append(System.Net.WebUtility.HtmlEncode(label)).Append("</h4>").Append(HtmlSanitizer.Sanitize(value));
+                body.Append("<h4>").Append(System.Net.WebUtility.HtmlEncode(label)).Append("</h4>").Append("<p>").Append(PlainText.ToHtml(value)).Append("</p>");
 
         // Raw field map (mfg* keys) so the print preview can render the gain/payback/ROI, in-tangible benefits
         // and attachment-description blocks with their proper labels and lookups on the client.
         var fieldMap = new Dictionary<string, string>();
         foreach (var (field, value) in fields)
-            if (!string.IsNullOrWhiteSpace(value)) fieldMap[field] = value;
+            if (!string.IsNullOrWhiteSpace(value)) fieldMap[field] = PlainText.FromHtml(value);
         return new ReportDto(documentNo, head.Title, head.Sections, body.ToString(), fieldMap);
     }
 
@@ -653,9 +737,23 @@ public sealed class NfaDocumentService(
             "SELECT CASE WHEN EXISTS (SELECT 1 FROM NFA_DOCUMENT_MASTER WHERE NDM_DOCUMENT_NO = @Doc AND NDM_USER_ID = @Uid) " +
             "OR EXISTS (SELECT 1 FROM NFA_FOR_APPROVAL WHERE NFA_DOCUMENT_NO = @Doc AND NFA_APPROVER_ID = @Uid) " +
             "OR EXISTS (SELECT 1 FROM NFA_PEER_REVIEW WHERE NPR_DOCUMENT_NO = @Doc AND (NPR_REVIEWER_ID = @Uid OR NPR_INITIATOR_ID = @Uid)) " +
-            "OR EXISTS (SELECT 1 FROM NFA_USER_MASTER WHERE NUM_USER_ID = @Uid AND (ISNULL(NUM_UNIVERSAL_APVR,0) = 1 OR ISNULL(NUM_UNIT_UNIVERSAL_APVR,0) = 1)) " +
+            "OR EXISTS (SELECT 1 FROM NFA_USER_MASTER WHERE NUM_USER_ID = @Uid AND ISNULL(NUM_UNIVERSAL_APVR,0) = 1) " +
+            // A unit universal approver reads the documents of the own Operating Unit only.
+            "OR EXISTS (SELECT 1 FROM NFA_USER_MASTER U JOIN NFA_DOCUMENT_MASTER M ON M.NDM_OU = TRY_CONVERT(int, U.NUM_USER_OU) WHERE U.NUM_USER_ID = @Uid AND ISNULL(U.NUM_UNIT_UNIVERSAL_APVR,0) = 1 AND M.NDM_DOCUMENT_NO = @Doc) " +
+            // Documents the user finds through an Operating Unit entry with scope "all documents" can also be opened.
+            "OR EXISTS (SELECT 1 FROM ACCESS_MGMT_TABLE T JOIN NFA_DOCUMENT_MASTER M ON M.NDM_OU = T.AMT_OU WHERE M.NDM_DOCUMENT_NO = @Doc AND T.AMT_USER_ID = @Uid " +
+            "  AND T.AMT_ACTIVE = 1 AND T.AMT_SCOPE = 2 AND (T.AMT_FIND_NFA = 1 OR T.AMT_REPORT = 1 OR T.AMT_DASHBOARD = 1)) " +
             "THEN 1 ELSE 0 END", new { Doc = documentNo, Uid = user.UserId }, ct: ct);
-        return Convert.ToInt32(v ?? 0) == 1;
+        if (Convert.ToInt32(v ?? 0) == 1) return true;
+
+        // Rule 5 inactive: every document that the lists show can be opened as well.
+        var off = await OuAccess.RulesOffAsync(db, ct);
+        bool Off(string code, AccessArea area) => off.Contains(code) || off.Contains($"{code}:{area}");
+        var areas = new[] { AccessArea.FindNfa, AccessArea.Report, AccessArea.Dashboard }.Where(a => Off(RuleCodes.OwnDocuments, a)).ToList();
+        if (areas.Count == 0) return false;
+        return areas.Any(a => Off(RuleCodes.UnitAccess, a)) || Convert.ToInt32(await db.ExecuteScalarAsync(
+            "SELECT COUNT(1) FROM ACCESS_MGMT_TABLE T JOIN NFA_DOCUMENT_MASTER M ON M.NDM_OU = T.AMT_OU WHERE M.NDM_DOCUMENT_NO = @Doc AND T.AMT_USER_ID = @Uid AND T.AMT_ACTIVE = 1 " +
+            $"AND ({string.Join(" OR ", areas.Select(a => $"T.{OuAccess.Column(a)} = 1"))})", new { Doc = documentNo, Uid = user.UserId }, ct: ct) ?? 0) > 0;
     }
 
     // ---- helpers shared with ApprovalService ----

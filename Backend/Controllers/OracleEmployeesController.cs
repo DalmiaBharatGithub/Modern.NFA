@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using NFA.Api.Authentication;
 using NFA.Api.DTOs;
 using NFA.Api.Interfaces;
 using NFA.Api.Models;
@@ -7,6 +8,8 @@ namespace NFA.Api.Controllers;
 
 /// <summary>Employee master data from Oracle HCM (replaces the legacy servData web method).</summary>
 [Route("api/hr")]
+[FormPermission(Forms.Users)] // personal data of all employees
+[AllUnitsOnly]
 public sealed class OracleEmployeesController(IOracleEmployeeService employees) : BaseApiController
 {
     /// <summary>

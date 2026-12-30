@@ -20,6 +20,7 @@ public sealed class RoutingCopyRequest : RoutingKey
 }
 
 /// <summary>One Excel row as text (codes or "code - name"); RowNumber = Excel row number for the error report.</summary>
+[NFA.Api.Services.RawText]   // names must match the masters exactly
 public sealed class RoutingUploadRow
 {
     public int RowNumber { get; set; }
@@ -42,11 +43,12 @@ public sealed class RoutingUploadRequest
     public List<RoutingUploadRow> Rows { get; set; } = [];
 }
 
-/// <summary>Release strategy list: Business and OU are mandatory; the other fields narrow the list when given.</summary>
+/// <summary>Release strategy list: by Routing ID alone, or by Business and OU; the other fields narrow the list when given.</summary>
 public sealed class RoutingListQuery
 {
-    [Range(1, int.MaxValue, ErrorMessage = "Please select the business.")] public int BusinessId { get; set; }
-    [Range(1, int.MaxValue, ErrorMessage = "Please select the operating unit.")] public int OuId { get; set; }
+    public long? RoutingId { get; set; }
+    public int BusinessId { get; set; }
+    public int OuId { get; set; }
     public int? PrgId { get; set; }
     public int? DocType { get; set; }
     public int? Budget { get; set; }

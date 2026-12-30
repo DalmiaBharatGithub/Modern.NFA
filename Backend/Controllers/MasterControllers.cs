@@ -4,19 +4,21 @@ using NFA.Api.DTOs;
 using NFA.Api.Interfaces;
 using NFA.Api.Models;
 using NFA.Api.Payload;
+using NFA.Api.Services;
 
 namespace NFA.Api.Controllers;
 
 /// <summary>Master Maintenance (MDM only): designations (enable / disable) and lines per operating unit.</summary>
 [Route("api/admin/masters")]
 [FormPermission(Forms.Masters)]
-public sealed class AdminMastersController(IMasterDataService masters) : BaseApiController
+public sealed class AdminMastersController(IMasterDataService masters, UnitScope scope) : BaseApiController
 {
     [HttpGet("designations")]
     [ProducesResponseType(typeof(ApiResponse<IReadOnlyList<DesignationDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> Designations(CancellationToken ct) => Envelope(await masters.DesignationsAsync(ct));
 
     [HttpPut("designations/{code:int}/active")]
+    [AllUnitsOnly]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status200OK)]
     public async Task<IActionResult> SetDesignationActive([FromRoute] int code, [FromBody] SetActiveRequest request, CancellationToken ct)
     {
@@ -30,18 +32,26 @@ public sealed class AdminMastersController(IMasterDataService masters) : BaseApi
 
     [HttpPost("lines")]
     [ProducesResponseType(typeof(ApiResponse<LineDto>), StatusCodes.Status201Created)]
-    public async Task<IActionResult> CreateLine([FromBody] LineRequest request, CancellationToken ct) =>
-        Created(await masters.CreateLineAsync(CurrentUser, request, ct), "Line saved.");
+    public async Task<IActionResult> CreateLine([FromBody] LineRequest request, CancellationToken ct)
+    {
+        await scope.EnsureUnitAsync(request.OuId, ct);
+        return Created(await masters.CreateLineAsync(CurrentUser, request, ct), "Line saved.");
+    }
 
     [HttpPut("lines/{code:int}")]
     [ProducesResponseType(typeof(ApiResponse<LineDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> UpdateLine([FromRoute] int code, [FromBody] LineRequest request, CancellationToken ct) =>
-        Envelope(await masters.UpdateLineAsync(CurrentUser, code, request, ct), "Line saved.");
+    public async Task<IActionResult> UpdateLine([FromRoute] int code, [FromBody] LineRequest request, CancellationToken ct)
+    {
+        await scope.EnsureLineAsync(code, ct);
+        await scope.EnsureUnitAsync(request.OuId, ct);
+        return Envelope(await masters.UpdateLineAsync(CurrentUser, code, request, ct), "Line saved.");
+    }
 }
 
 /// <summary>User groups – part of User Maintenance (MDM only).</summary>
 [Route("api/admin/groups")]
 [FormPermission(Forms.Users)]
+[AllUnitsOnly]
 public sealed class AdminGroupsController(IGroupAdminService groups) : BaseApiController
 {
     [HttpGet]

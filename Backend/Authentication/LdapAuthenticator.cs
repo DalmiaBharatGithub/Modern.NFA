@@ -25,6 +25,9 @@ public sealed class LdapAuthenticator(IOptions<LdapOptions> options, ILogger<Lda
 
     public Task<(LdapResult Result, string? Email)> AuthenticateAsync(string userName, string password, CancellationToken ct)
     {
+        // A simple bind with an empty password succeeds as "anonymous", so it never reaches the directory.
+        if (_opt.Enabled && (string.IsNullOrWhiteSpace(userName) || string.IsNullOrEmpty(password)))
+            return Task.FromResult<(LdapResult, string?)>((LdapResult.InvalidCredentials, null));
         if (!_opt.Enabled) return Task.FromResult<(LdapResult, string?)>((LdapResult.Disabled, null));
         return Task.Run(() => Authenticate(userName, password), ct);
     }
@@ -38,7 +41,11 @@ public sealed class LdapAuthenticator(IOptions<LdapOptions> options, ILogger<Lda
         var account = at > 0 ? typed[..at] : typed;
         var bindDomain = at > 0 ? typed[(at + 1)..] : domain;
         var e = Escape(account);
-        var sam = $"(&(objectClass=user)(objectCategory=person)(sAMAccountName={e}))";
+        // The bind proves the name in the typed domain only. For another domain the short name may belong to someone else here,
+        // so that account is searched by its full sign-in name.
+        var sam = bindDomain.Equals(domain, StringComparison.OrdinalIgnoreCase)
+            ? $"(&(objectClass=user)(objectCategory=person)(sAMAccountName={e}))"
+            : $"(&(objectClass=user)(objectCategory=person)(userPrincipalName={Escape(typed)}))";
         var mail = at > 0
             ? $"(&(objectClass=user)(objectCategory=person)(mail={Escape(typed)}))"
             : $"(&(objectClass=user)(objectCategory=person)(mail={e}@*))";
@@ -70,7 +77,9 @@ public sealed class LdapAuthenticator(IOptions<LdapOptions> options, ILogger<Lda
             cn.Bind(new NetworkCredential($"{q.Account}@{q.BindDomain}", password));
 
             var baseDn = string.IsNullOrWhiteSpace(_opt.SearchBase) ? DefaultNamingContext(cn) : _opt.SearchBase;
-            var email = FindMail(cn, baseDn, q.SamFilter) ?? FindMail(cn, baseDn, q.MailFilter);
+            var (found, email) = FindMail(cn, baseDn, q.SamFilter);
+            // Search by mail only when the account itself was not found; an account without a mail address must not get someone else's.
+            if (!found) (_, email) = FindMail(cn, baseDn, q.MailFilter);
             if (email is null)
             {
                 // Legacy: both searches failed → treated as a failed login.
@@ -104,16 +113,16 @@ public sealed class LdapAuthenticator(IOptions<LdapOptions> options, ILogger<Lda
         return attr is { Count: > 0 } ? attr[0]?.ToString() ?? string.Empty : throw new InvalidOperationException("defaultNamingContext not available – set Ldap:SearchBase");
     }
 
-    private static string? FindMail(LdapConnection cn, string baseDn, string filter)
+    private static (bool Found, string? Mail) FindMail(LdapConnection cn, string baseDn, string filter)
     {
         var req = new SearchRequest(baseDn, filter, SearchScope.Subtree, "mail") { SizeLimit = 2 };
         SearchResponse resp;
         try { resp = (SearchResponse)cn.SendRequest(req); }
-        catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.SizeLimitExceeded) { return null; } // ambiguous
+        catch (DirectoryOperationException ex) when (ex.Response?.ResultCode == ResultCode.SizeLimitExceeded) { return (true, null); } // ambiguous
 
-        if (resp.Entries.Count != 1) return null; // none, or ambiguous – never pick another person's mailbox
+        if (resp.Entries.Count != 1) return (resp.Entries.Count > 1, null); // none, or ambiguous – never pick another person's mailbox
         var attr = resp.Entries[0].Attributes["mail"];
-        return attr is { Count: > 0 } ? attr[0]?.ToString() : null;
+        return (true, attr is { Count: > 0 } ? attr[0]?.ToString() : null);
     }
 
     /// <summary>RFC 4515 escaping to prevent LDAP filter injection.</summary>

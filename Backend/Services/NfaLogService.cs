@@ -10,32 +10,35 @@ namespace NFA.Api.Services;
 
 /// <summary>
 /// logs.aspx (mstrSQL.getLogData). Every filter is a parameter (the legacy built IN-lists by string concatenation).
-/// Visibility: administrators and universal approvers see all NFAs, unit-universal approvers their OU,
-/// everyone else only NFAs they initiated or are/were an approver of.
+/// Visibility: <see cref="OuAccess"/> – administrators and universal approvers see all NFAs, everyone else the Operating Units
+/// assigned in ACCESS_MGMT_TABLE.
 /// </summary>
 public sealed class NfaLogService(IDbExecutor db, IOptions<ApplicationOptions> app) : INfaLogService
 {
     private const int MaxRows = 2000;
 
-    public async Task<LogUserContextDto> UserContextAsync(CurrentUser user, CancellationToken ct) =>
-        await db.QueryFirstOrDefaultAsync(
-            "SELECT ISNULL(NUM_USER_TYPE,0) NUM_USER_TYPE, ISNULL(NUM_UNIT_UNIVERSAL_APVR,0) UU, ISNULL(NUM_UNIVERSAL_APVR,0) UA, NUM_USER_OU, NUM_USER_PRG, " +
-            "(SELECT TOP(1) NDM_DOC_YEAR FROM NFA_DOCUMENT_MASTER ORDER BY NDM_CODE DESC) DEFAULT_FY FROM NFA_USER_MASTER WHERE NUM_USER_ID = @Uid",
-            r => new LogUserContextDto(r.Int("NUM_USER_TYPE"), r.Int("UU") == 1 ? 1 : 0, r.Int("UA") == 1 ? 1 : 0, r.Int("NUM_USER_OU"), r.Int("NUM_USER_PRG"), r.Str("DEFAULT_FY")),
-            new { Uid = user.UserId }, ct: ct)
-        ?? throw new UnauthorizedAppException("Your account is no longer active. Please contact your administrator.");
-
-    /// <summary>
-    /// SQL predicate (alias A = NFA_DOCUMENT_MASTER) limiting rows to what the user may see; null when the user sees everything.
-    /// Adds its parameters (@Uid, @UserOu) to <paramref name="p"/>.
-    /// </summary>
-    public static string? VisibilityClause(CurrentUser user, LogUserContextDto ctx, int adminUserType, DbParams p)
+    public async Task<LogUserContextDto> UserContextAsync(CurrentUser user, CancellationToken ct)
     {
-        if (user.UserType == adminUserType || ctx.UniversalApprover == 1) return null;
-        p.Add("Uid", user.UserId).Add("UserOu", ctx.OuId);
-        return ctx.UnitApprover == 1
-            ? "(A.NDM_OU = @UserOu OR A.NDM_USER_ID = @Uid OR A.NDM_DOCUMENT_NO IN (SELECT NFA_DOCUMENT_NO FROM NFA_FOR_APPROVAL WHERE NFA_APPROVER_ID = @Uid))"
-            : "(A.NDM_USER_ID = @Uid OR A.NDM_DOCUMENT_NO IN (SELECT NFA_DOCUMENT_NO FROM NFA_FOR_APPROVAL WHERE NFA_APPROVER_ID = @Uid))";
+        var ctx = await db.QueryFirstOrDefaultAsync(
+            "SELECT CASE WHEN NUM_SUPER_USER = 1 THEN @Admin ELSE ISNULL(NUM_USER_TYPE,0) END NUM_USER_TYPE, ISNULL(NUM_UNIT_UNIVERSAL_APVR,0) UU, ISNULL(NUM_UNIVERSAL_APVR,0) UA, NUM_USER_OU, NUM_USER_PRG, " +
+            "(SELECT TOP(1) NDM_DOC_YEAR FROM NFA_DOCUMENT_MASTER ORDER BY NDM_CODE DESC) DEFAULT_FY FROM NFA_USER_MASTER WHERE NUM_USER_ID = @Uid",
+            r => new LogUserContextDto(r.Int("NUM_USER_TYPE"), PermissionRules.FlagOn(r.Int("UU")) ? 1 : 0, PermissionRules.FlagOn(r.Int("UA")) ? 1 : 0, r.Int("NUM_USER_OU"), r.Int("NUM_USER_PRG"), r.Str("DEFAULT_FY")),
+            new { Uid = user.UserId, Admin = app.Value.AdminUserType }, ct: ct)
+        ?? throw new UnauthorizedAppException("Your account is no longer active. Please contact your administrator.");
+        return ctx with { RulesOff = await OuAccess.RulesOffAsync(db, ct) };
+    }
+
+    /// <summary>Operating Units the user may pick on a screen (all active units for ADMIN and universal approvers).</summary>
+    public async Task<IReadOnlyList<OptionDto>> MyUnitsAsync(CurrentUser user, AccessArea area, CancellationToken ct)
+    {
+        var ctx = await UserContextAsync(user, ct);
+        var all = OuAccess.AllUnits(ctx, app.Value.AdminUserType, area);
+        return await db.QueryAsync(
+            "SELECT O.NOU_CODE, O.NOU_OU_DESC FROM NFA_OPERATING_UNITS O WHERE " +
+            (all ? "O.NOU_ACTIVE = 1 "
+                 : $"EXISTS (SELECT 1 FROM ACCESS_MGMT_TABLE T WHERE T.AMT_USER_ID = @Uid AND T.AMT_OU = O.NOU_CODE AND T.AMT_ACTIVE = 1 AND T.{OuAccess.Column(area)} = 1) ") +
+            "ORDER BY O.NOU_OU_DESC",
+            r => new OptionDto(r.Int("NOU_CODE"), r.Str("NOU_OU_DESC")), new { Uid = user.UserId }, ct: ct);
     }
 
     public async Task<IReadOnlyList<LogRowDto>> SearchAsync(CurrentUser user, LogSearchRequest f, CancellationToken ct)
@@ -44,7 +47,7 @@ public sealed class NfaLogService(IDbExecutor db, IOptions<ApplicationOptions> a
         var p = new DbParams();
         var w = new List<string>();
 
-        if (VisibilityClause(user, ctx, app.Value.AdminUserType, p) is { } visible) w.Add(visible);
+        if (OuAccess.Clause(user.UserId, ctx, app.Value.AdminUserType, OuAccess.Parse(f.Area), p) is { } visible) w.Add(visible);
 
         var numbers = (f.DocumentNos ?? string.Empty).Split(new[] { ',', ' ', ';' }, StringSplitOptions.RemoveEmptyEntries)
             .Select(x => long.TryParse(x, out var n) ? n : -1).ToList();
@@ -89,7 +92,7 @@ public sealed class NfaLogService(IDbExecutor db, IOptions<ApplicationOptions> a
             // matched more than one row, which produced the duplicate entries in Find NFA and the reports).
             $"SELECT TOP({MaxRows}) A.NDM_DOCUMENT_NO, A.NDM_PROPOSAL_TEXT, A.NDM_DOC_YEAR, A.NDM_CH_DATE, A.NDM_CR_DATE, " +
             "(SELECT TOP(1) NOU_OU_DESC FROM NFA_OPERATING_UNITS WHERE NOU_CODE = A.NDM_OU) NOU_OU_DESC, " +
-            "(SELECT TOP(1) NPG_DESC2 FROM NFA_PR_GROUP WHERE NPG_CODE = A.NDM_PR_GROUP) NPG_DESC2, " +
+            DepartmentSql.NameOf("A.NDM_PR_GROUP") + " DEP_NAME, " +
             "(SELECT TOP(1) D.NDM_DESC FROM NFA_DOCTYP_MST D JOIN NFA_DOCUMENT_TYPE E ON E.FK_NDM_CODE = D.NDM_CODE WHERE E.NDT_CODE = A.NDM_DOCUMENT_TYPE) NDM_DESC, " +
             "(SELECT TOP(1) NDT_DESC FROM NFA_DOCUMENT_TYPE WHERE NDT_CODE = A.NDM_DOCUMENT_TYPE) NDT_DESC, " +
             "(CASE WHEN A.NDM_BUDGET = 1 THEN 'BUDGETED' ELSE 'UNBUDGETED' END) NDM_BUDGET, A.NDM_PROPOSAL_COST, A.NDM_CR_LOGIN, " +
@@ -106,25 +109,28 @@ public sealed class NfaLogService(IDbExecutor db, IOptions<ApplicationOptions> a
 
         return await db.QueryAsync(sql, r => new LogRowDto(
             r.Str("NDM_DOCUMENT_NO"), r.Text("NDM_PROPOSAL_TEXT"), r.Str("NDM_DOC_YEAR"), r.Date("NDM_CH_DATE") ?? r.Date("NDM_CR_DATE"),
-            r.Str("NOU_OU_DESC"), r.Str("NPG_DESC2"), r.Str("NDM_DESC"), r.Str("NDT_DESC"), r.Str("NDM_BUDGET"), r.Dec("NDM_PROPOSAL_COST"),
+            r.Str("NOU_OU_DESC"), r.Str("DEP_NAME"), r.Str("NDM_DESC"), r.Str("NDT_DESC"), r.Str("NDM_BUDGET"), r.Dec("NDM_PROPOSAL_COST"),
             r.Str("NDM_CR_LOGIN"), r.Int("NFA_ACTION_FLAG"), r.Str("DOC_STATUS"), r.Int("ATTACHMENT"), r.Str("NDM_INITIALS"), r.Date("NDM_CR_DATE")), p, ct: ct);
     }
 
     /// Per-stage approval timeline for the given documents (Status Summary detail, "O-O-O-O" holding days).
     /// One row per approver level (level > 0), ordered by document then level. Holding days = receive → action
     /// (or receive → today while the stage is still pending).
-    public async Task<IReadOnlyList<ReportStageDto>> StagesAsync(IReadOnlyList<long> documentNos, CancellationToken ct)
+    public async Task<IReadOnlyList<ReportStageDto>> StagesAsync(CurrentUser user, IReadOnlyList<long> documentNos, CancellationToken ct)
     {
         var docs = documentNos.Distinct().ToList();
         if (docs.Count == 0) return System.Array.Empty<ReportStageDto>();
         var p = new DbParams();
+        // The client sends running numbers (NDM_DOC_NUMBER); only documents the user may see in the reports are returned.
         var inList = p.AddList("Doc", docs);
+        var visible = OuAccess.Clause(user.UserId, await UserContextAsync(user, ct), app.Value.AdminUserType, AccessArea.Report, p);
         var sql =
             "SELECT B.NFA_DOCUMENT_NO, B.NFA_APPROVER_LEVEL, " +
             "ISNULL((SELECT TOP(1) NUM_USER_NAME FROM NFA_USER_MASTER WHERE NUM_USER_ID = B.NFA_APPROVER_ID), CONVERT(VARCHAR(20), B.NFA_APPROVER_ID)) NFA_APPROVER_NAME, " +
             "B.NFA_RECEIVE_DATE, B.NFA_ACTION_DATE, B.NFA_ACTION_FLAG, " +
             "DATEDIFF(DAY, B.NFA_RECEIVE_DATE, ISNULL(B.NFA_ACTION_DATE, GETDATE())) HOLDING_DAYS " +
-            $"FROM NFA_FOR_APPROVAL B WHERE B.NFA_DOCUMENT_NO IN ({inList}) AND B.NFA_APPROVER_LEVEL > 0 " +
+            $"FROM NFA_FOR_APPROVAL B JOIN NFA_DOCUMENT_MASTER A ON A.NDM_DOCUMENT_NO = B.NFA_DOCUMENT_NO WHERE A.NDM_DOC_NUMBER IN ({inList}) AND B.NFA_APPROVER_LEVEL > 0 " +
+            (visible is null ? string.Empty : $"AND {visible} ") +
             "ORDER BY B.NFA_DOCUMENT_NO, B.NFA_APPROVER_LEVEL";
         return await db.QueryAsync(sql, r => new ReportStageDto(
             r.Str("NFA_DOCUMENT_NO"), r.Int("NFA_APPROVER_LEVEL"), r.Str("NFA_APPROVER_NAME"),
@@ -138,7 +144,7 @@ public sealed class NfaLogService(IDbExecutor db, IOptions<ApplicationOptions> a
         var ctx = await UserContextAsync(user, ct);
         var p = new DbParams();
         var w = new List<string>();
-        if (VisibilityClause(user, ctx, app.Value.AdminUserType, p) is { } visible) w.Add(visible);
+        if (OuAccess.Clause(user.UserId, ctx, app.Value.AdminUserType, AccessArea.ActivityLog, p) is { } visible) w.Add(visible);
 
         if (!string.IsNullOrWhiteSpace(f.DocumentNo))
         {

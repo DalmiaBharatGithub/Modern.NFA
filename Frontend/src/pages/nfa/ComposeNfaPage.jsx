@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import PageHeader from '../../components/common/PageHeader';
 import TabNav from '../../components/common/TabNav';
 import FormField, { SelectInput } from '../../components/common/FormField';
-import RichTextEditor from '../../components/common/RichTextEditor';
+import PlainTextArea from '../../components/common/PlainTextArea';
 import { LoadingOverlay } from '../../components/common/Loader';
 import NfaActionBar from '../../components/nfa/NfaActionBar';
 import MyNfaDrawer from '../../components/nfa/MyNfaDrawer';
@@ -11,12 +11,13 @@ import AttachmentsPanel from '../../components/nfa/AttachmentsPanel';
 import ApprovalsTable from '../../components/nfa/ApprovalsTable';
 import CommTab from '../../components/nfa/CommTab';
 import ThreadTable from '../../components/nfa/ThreadTable';
+import ClarificationTab, { openReturnRemark } from '../../components/nfa/ClarificationTab';
 import CustomApproverModal from '../../components/nfa/CustomApproverModal';
 import ReportPreviewModal from '../../components/nfa/ReportPreviewModal';
 import ReturnReplyModal from '../../components/nfa/ReturnReplyModal';
 import LinkedProposalModal from '../../components/nfa/LinkedProposalModal';
 import ActivityLogTab from '../../components/nfa/ActivityLogTab';
-import SafeHtml from '../../components/common/SafeHtml';
+import PlainText from '../../components/common/PlainText';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
 import { useNfaDocument } from '../../hooks/useNfaDocument';
@@ -33,7 +34,7 @@ const SCREEN = 'F1311461518131';
 const CATEGORIES = {
   capex: { nfaType: 1, label: 'CAPEX NFA', subtitle: 'Capital Expenditure Notes For Approval' },
   opex: { nfaType: 2, label: 'OPEX NFA', subtitle: 'Operating Expenditure Notes For Approval' },
-  custom: { nfaType: 1, label: 'Custom Capex', subtitle: 'Capex Notes For Approval with a custom approver route' },
+  custom: { nfaType: 1, label: 'Custom NFA', subtitle: 'Notes For Approval with a custom approver route' },
 };
 const EMPTY = {
   budget: '1', docType: '', title: '', cost: '', linkedProposal: '', budgetDetails: '',
@@ -56,7 +57,7 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
   useDocumentTitle(cat.label);
   const { user } = useAuth();
   const toast = useToast();
-  const doc = useNfaDocument({ screen: SCREEN, nfaType: cat.nfaType, emptyForm: EMPTY });
+  const doc = useNfaDocument({ screen: SCREEN, nfaType: cat.nfaType, custom: category === 'custom', emptyForm: EMPTY });
   const { form, setForm, meta, locked } = doc;
   const [tab, setTab] = useState('proposal');
   const [docTypes, setDocTypes] = useState([]);
@@ -71,7 +72,12 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
   const [openSection, setOpenSection] = useState('objective');
   const [activity, setActivity] = useState(null); // workflow audit + return history (Activity Log tab + return banner)
 
-  useEffect(() => { lookupService.documentTypes({ screen: SCREEN, nfaType: cat.nfaType }).then(setDocTypes).catch((e) => toast.error(e)); }, [toast, cat.nfaType]);
+  useEffect(() => {
+    // Custom types may belong to CAPEX or OPEX, so the Custom NFA page reads both.
+    const types = category === 'custom' ? [1, 2] : [cat.nfaType];
+    Promise.all(types.map((nfaType) => lookupService.documentTypes({ screen: SCREEN, nfaType })))
+      .then((lists) => setDocTypes(lists.flat().filter((t, i, all) => all.findIndex((x) => x.value === t.value) === i))).catch((e) => toast.error(e));
+  }, [toast, category, cat.nfaType]);
 
   // Deep-link from the dashboard "Pending action tasks" (Requirement 3): ?doc=NNN opens that document, in
   // edit mode for a returned document so the creator can change and resubmit it. Guarded so it runs once.
@@ -117,7 +123,7 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
     if (isCustomCategory && !form.docType && typeOptions.length === 1) set('docType')(String(typeOptions[0].value));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isCustomCategory, typeOptions, form.docType]);
-  // Custom Capex is always Non-Budgeted (plan 2) and the Plan field is locked.
+  // Custom NFA is always Non-Budgeted (plan 2) and the Plan field is locked.
   useEffect(() => {
     if (isCustomCategory && String(form.budget) !== '2') set('budget')('2');
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -157,10 +163,10 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
   const costValue = Number(String(form.cost ?? '').replace(/,/g, '')) || 0;
   // DoA-governed type (NDT_DOA_FLAG = 1): a cost above the highest DoA limit blocks both Save Draft and Submit.
   // Custom NFA routes by the creator-chosen approver matrix, so DoA never applies there.
-  const costExceedsDoa = !usingCustom && !!routingInfo?.isDoa && maxDoa !== null && costValue > maxDoa;
+  const costExceedsDoa = !meta.returnFlag && !usingCustom && !!routingInfo?.isDoa && maxDoa !== null && costValue > maxDoa;
   // Strategy for the creator's config is present but NOT mapped to this user (allocated===false, id blanked).
   const notMapped = !usingCustom && routingInfo?.allocated === false;
-  const mappingError = `The release strategy is present, however it is not mapped to you for configuration — Operating Unit: ${user?.ouName ?? user?.ouId ?? '—'}, Department: ${user?.deptName ?? user?.prgName ?? user?.prgId ?? '—'}, Type: ${selectedType?.label ?? form.docType ?? '—'}. Contact your admin / MDM team.`;
+  const mappingError = routingInfo?.reason ? `${routingInfo.reason} Contact your admin / MDM team.` : `The release strategy is present, however it is not mapped to you for configuration — Operating Unit: ${user?.ouName ?? user?.ouId ?? '—'}, Department: ${user?.deptName ?? user?.prgName ?? user?.prgId ?? '—'}, Type: ${selectedType?.label ?? form.docType ?? '—'}. Contact your admin / MDM team.`;
   const [reqAllocating, setReqAllocating] = useState(false);
   const requestAllocation = async () => {
     setReqAllocating(true);
@@ -171,7 +177,8 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
     finally { setReqAllocating(false); }
   };
 
-  const payload = () => ({ ...form, screen: SCREEN, ouId: user?.ouId, prgId: user?.prgId, businessId: user?.businessId });
+  // Subject is the proposal text of the document; on this page it is the title (an opened document still carries the old one).
+  const payload = () => ({ ...form, subject: form.title, screen: SCREEN, ouId: user?.ouId, prgId: user?.prgId, businessId: user?.businessId });
 
   const validate = (capexFlag) => {
     const err = validateComposeNfa(form, { docTypeName: selectedType?.label, capexFlag, defaultGainLoss: 1 });
@@ -183,7 +190,7 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
   const onSubmit = async () => {
     if (costExceedsDoa || !validate(1)) return;
     if (isCustomCategory && !meta.documentNo && !form.customApprovers.length) { toast.error('Please choose the approvers for this Custom NFA before submitting.'); return; }
-    if (!isCustomCategory && !meta.documentNo && routing.rows.length === 0 && !form.customApprovers.length) { toast.error(notMapped ? mappingError : 'Release strategy not present for this NFA type. Please contact the administrator.'); return; }
+    if (!isCustomCategory && !meta.documentNo && routing.rows.length === 0 && !form.customApprovers.length) { toast.error(notMapped || routingInfo?.reason ? mappingError : 'Release strategy not present for this NFA type. Please contact the administrator.'); return; }
     if (meta.returnFlag) { setReplyOpen(true); return; }
     await doc.submit(payload());
   };
@@ -202,7 +209,7 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
     : (form.cost === '' || Number(form.cost) <= 0)
     ? { emptyTitle: 'Enter the proposal cost', emptyMessage: 'The approval strategy populates once the cost is entered.' }
     : releaseCode === null
-      ? (notMapped
+      ? (notMapped || routingInfo?.reason
         ? { emptyTitle: 'Release strategy not mapped', emptyMessage: mappingError }
         : { emptyTitle: 'Release strategy not present', emptyMessage: 'No release strategy exists for this type and plan. Please contact the administrator.' })
       : costExceedsDoa
@@ -212,7 +219,7 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
     { key: 'proposal', label: 'Proposal', icon: 'fa-regular fa-file-lines' },
     { key: 'description', label: 'Description', icon: 'fa-solid fa-align-left' },
     { key: 'gain', label: 'Payback', icon: 'fa-solid fa-scale-balanced' },
-    { key: 'clarification', label: 'Clarification', icon: 'fa-regular fa-circle-question', badge: doc.related.clarifications.length },
+    { key: 'clarification', label: 'Clarification', icon: 'fa-regular fa-circle-question', badge: doc.related.returnLog.length },
     { key: 'collaboration', label: 'Collaboration', icon: 'fa-solid fa-handshake-angle', badge: doc.related.collaborations.length },
     { key: 'attachments', label: 'Attachments', icon: 'fa-solid fa-paperclip', badge: doc.files.rows.length },
     { key: 'approvals', label: 'Approvals', icon: 'fa-solid fa-route' },
@@ -224,7 +231,7 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
     <div className="container-fluid nfa-page">
       <PageHeader icon="fa-solid fa-file-pen" title={cat.label} subtitle={cat.subtitle}
 
-        breadcrumb={['General NFA', cat.label]} />
+        breadcrumb={isCustomCategory ? [cat.label] : ['General NFA', cat.label]} />
       <LoadingOverlay show={doc.busy === 'load'} text="Loading NFA…" />
 
       <div className="card nfa-card mb-3">
@@ -235,19 +242,19 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
           {activeReturn && (
             <div className="alert alert-warning py-2 mt-3 mb-0">
               <div className="small fw-semibold mb-1"><i className="fa-solid fa-rotate-left me-1" />Returned by {activeReturn.returnedBy || 'approver'}{activeReturn.returnedTo ? ` to ${activeReturn.returnedTo}` : ''}</div>
-              {activeReturn.remark ? <div className="small"><SafeHtml html={activeReturn.remark} /></div> : null}
+              {activeReturn.remark ? <div className="small"><PlainText text={activeReturn.remark} /></div> : null}
             </div>
           )}
 
           <div className="row g-3 mt-1">
             <div className="col-12 col-sm-6 col-lg-3"><FormField label="NFA ID"><input className="form-control" readOnly value={meta.documentNo} placeholder="Generated on save" /></FormField></div>
             <div className="col-6 col-sm-6 col-lg-2"><FormField label="Date"><input className="form-control" type="date" readOnly value={todayIso()} /></FormField></div>
-            <div className="col-6 col-lg-3"><FormField label="Plan" htmlFor="plan"><SelectInput id="plan" value={isCustomCategory ? 2 : form.budget} onChange={set('budget')} options={BUDGET_PLAN} disabled={locked || isCustomCategory} placeholder="Select" /></FormField></div>
+            <div className="col-6 col-lg-3"><FormField label="Plan" htmlFor="plan"><SelectInput id="plan" value={isCustomCategory ? 2 : form.budget} onChange={set('budget')} options={BUDGET_PLAN} disabled={locked || isCustomCategory || !!meta.returnFlag} placeholder="Select" /></FormField></div>
             <div className="col-6 col-lg-4"><FormField label="Creator"><input className="form-control" readOnly value={(user?.userName || '').toUpperCase()} /></FormField></div>
             <div className="col-12 col-lg-5">
               <FormField label="Type" htmlFor="docType" required>
                 <div className="input-group">
-                  <SelectInput id="docType" value={form.docType} onChange={set('docType')} options={typeOptions} disabled={locked} placeholder={isCustomCategory ? 'Select Custom Capex type' : 'Select document type'} />
+                  <SelectInput id="docType" value={form.docType} onChange={set('docType')} options={typeOptions} disabled={locked || !!meta.returnFlag} placeholder={isCustomCategory ? 'Select Custom NFA type' : 'Select document type'} />
                   <button type="button" className={`btn ${isCustomCategory ? 'btn-primary' : 'btn-outline-secondary'}`} title="Choose Custom NFA Approvers" disabled={locked || (!isCustomCategory && !selectedType?.isCustom)} onClick={() => setCustomOpen(true)}>
                     <i className="fa-solid fa-users-gear" />{isCustomCategory && <span className="ms-2 d-none d-sm-inline">Choose Approvers</span>}
                   </button>
@@ -262,7 +269,7 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
             <div className="col-6 col-lg-2"><FormField label="Proposal Cost (Lacs)"><input className="form-control" disabled value={form.cost === '' ? '' : formatLacs(costValue)} placeholder="—" /></FormField></div>
             <div className="col-6 col-lg-3"><FormField label="Release Strategy ID">{usingCustom
               ? <div className="d-flex align-items-center gap-2"><input className="form-control flex-shrink-0" readOnly value="CUSTOM" /><span className="form-text text-success text-nowrap">Custom approver route — DoA not applicable</span></div>
-              : <div className="d-flex align-items-center gap-2"><input className="form-control flex-shrink-0" readOnly value={releaseCode ?? ''} placeholder="—" />{form.docType && releaseCode === null && (notMapped ? <span className="form-text text-danger">{mappingError}</span> : <span className="form-text text-danger text-nowrap">Release Strategy Not Maintained, Document can not be submitted</span>)}{costExceedsDoa && <span className="form-text text-danger text-nowrap">Cost exceeds the maximum DoA limit of {formatLacs(maxDoa)} Lacs, document can not be saved or submitted</span>}{routingInfo && !routingInfo.isDoa && releaseCode !== null && <span className="form-text text-success text-nowrap">DoA not applicable for this document type</span>}</div>}</FormField></div>
+              : <div className="d-flex align-items-center gap-2"><input className="form-control flex-shrink-0" readOnly value={releaseCode ?? ''} placeholder="—" />{form.docType && releaseCode === null && (notMapped || routingInfo?.reason ? <span className="form-text text-danger">{mappingError}</span> : <span className="form-text text-danger text-nowrap">Release Strategy Not Maintained, Document can not be submitted</span>)}{costExceedsDoa && <span className="form-text text-danger text-nowrap">Cost exceeds the maximum DoA limit of {formatLacs(maxDoa)} Lacs, document can not be saved or submitted</span>}{routingInfo && !routingInfo.isDoa && releaseCode !== null && <span className="form-text text-success text-nowrap">DoA not applicable for this document type</span>}</div>}</FormField></div>
           </div>
         </div>
       </div>
@@ -278,9 +285,9 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
                 </FormField>
               </div>
               <div className="col-12 col-md-4">
-                <FormField label="Cost [Lacs (₹)]" htmlFor="cost" required>
+                <FormField label="Cost [Lacs (₹)]" htmlFor="cost" required help={isDraft && !meta.returnFlag ? undefined : 'The value cannot be changed after submission.'}>
                   <div className="input-group"><span className="input-group-text">₹</span>
-                    <input id="cost" className="form-control" inputMode="decimal" placeholder="Lacs (₹)" value={form.cost} onChange={setNum('cost')} autoComplete="off" />
+                    <input id="cost" className="form-control" inputMode="decimal" placeholder="Lacs (₹)" value={form.cost} onChange={setNum('cost')} disabled={!isDraft || !!meta.returnFlag} autoComplete="off" />
                     <span className="input-group-text">Lacs</span></div>
                 </FormField>
               </div>
@@ -291,7 +298,7 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
                   <button type="button" className="btn btn-outline-secondary" title="Select from approved proposals" disabled={locked} onClick={() => setLinkedOpen(true)}><i className="fa-solid fa-list" /></button>
                 </div>
               </FormField></div>
-              <div className="col-12"><FormField label="Budget Details"><RichTextEditor value={form.budgetDetails} onChange={set('budgetDetails')} placeholder="Budget Details" readOnly={locked} /></FormField></div>
+              <div className="col-12"><FormField label="Budget Details"><PlainTextArea value={form.budgetDetails} onChange={set('budgetDetails')} placeholder="Budget Details" readOnly={locked} /></FormField></div>
             </fieldset>
           )}
 
@@ -305,7 +312,7 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
                       {form[k] && <i className="fa-solid fa-circle-check text-success ms-2 small" />}
                     </button>
                   </h2>
-                  {openSection === k && <div className="accordion-body"><RichTextEditor value={form[k]} onChange={set(k)} placeholder={label} readOnly={locked} /></div>}
+                  {openSection === k && <div className="accordion-body"><PlainTextArea value={form[k]} onChange={set(k)} placeholder={label} readOnly={locked} /></div>}
                 </div>
               ))}
             </div>
@@ -329,7 +336,7 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
             </fieldset>
           )}
 
-          {tab === 'clarification' && <ThreadTable rows={doc.related.clarifications} loading={doc.related.loading} emptyTitle="No clarifications" emptyIcon="fa-regular fa-circle-question" />}
+          {tab === 'clarification' && <ClarificationTab rows={doc.related.returnLog} loading={doc.related.loading} />}
           {tab === 'collaboration' && <ThreadTable rows={doc.related.collaborations} loading={doc.related.loading} emptyTitle="No collaboration requests" emptyIcon="fa-solid fa-handshake-angle" />}
           {tab === 'attachments' && <AttachmentsPanel documentNo={meta.documentNo} files={doc.files.rows} loading={doc.files.loading} onChanged={doc.reloadFiles} locked={locked} lockMessage={doc.lockMessage} />}
           {tab === 'approvals' && (
@@ -365,8 +372,8 @@ export default function ComposeNfaPage({ category = 'capex', perms = {} }) {
         loadCandidates={() => nfaService.customApproverCandidates({ docType: form.docType, ou: user?.ouId, prg: user?.prgId })}
         onConfirm={async (list, rows) => { await nfaService.saveCustomApprovers(meta.documentNo, list); set('customApprovers')(list); setCustomRows(rows || []); setTab('approval'); toast.success('Custom approval matrix updated.'); }} />
       <ReportPreviewModal documentNo={printNo} onClose={() => setPrintNo(null)} />
-      <ReturnReplyModal show={replyOpen} documentNo={meta.documentNo} questionText={activeReturn?.remark || ''} onClose={() => setReplyOpen(false)}
-        onSubmit={async (text) => { setReplyOpen(false); await doc.submit(payload(), { replyText: text }); }} />
+      <ReturnReplyModal show={replyOpen} documentNo={meta.documentNo} questionText={openReturnRemark(doc.related.returnLog) || activeReturn?.remark || ''} onClose={() => setReplyOpen(false)}
+        onSubmit={async (text, resubmitToId) => { if (await doc.submit(payload(), { replyText: text, resubmitToId })) setReplyOpen(false); }} />
       <LinkedProposalModal show={linkedOpen} ou={user?.ouId} onClose={() => setLinkedOpen(false)}
         onPick={(r) => set('linkedProposal')(r.documentNo)} />
     </div>

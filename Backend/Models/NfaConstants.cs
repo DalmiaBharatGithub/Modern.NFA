@@ -40,12 +40,35 @@ public static class Forms
     public const string MfgOpex = "mfgOpex";
     /// <summary>Approvers about to separate (last working day) with pending documents.</summary>
     public const string Separation = "separation";
+    /// <summary>NFA reports (NFA Register). Find NFA keeps the legacy id "logs".</summary>
+    public const string Reports = "reports";
+    public const string ActivityLog = "activityLog";
+    /// <summary>SME Review – opened by NUM_SME_FLAG (Rule 4), separate from Peer Review.</summary>
+    public const string SmeReview = "smeReview";
+    /// <summary>Custom NFA (was Custom Capex / Custom Document) – the compose screen with a creator-chosen approver route.</summary>
+    public const string CustomDocument = "customDocument";
+    /// <summary>Rule Management: menu rules and Operating Unit access.</summary>
+    public const string Rules = "rules";
+    /// <summary>Submenus of Administration that follow User Maintenance / Release Strategy until they get their own setting.</summary>
+    public const string Authorisation = "authorisation", SyncUser = "syncUser", MissingEmployees = "missingEmployees", DiscrepancyReport = "discrepancyReport", SyncErrors = "syncErrors", Scheduler = "scheduler", ReleaseAllocation = "releaseAllocation";
+    /// <summary>Form id of one master table; follows "masters" until it has its own setting.</summary>
+    public static string MasterTable(string key) => "master-" + key;
 
     public static readonly string[] Commercial = [PackingBag, FuelProc, CommercialService, RawMaterial];
     public static readonly string[] All = [Compose, PackingBag, FuelProc, CommercialService, RawMaterial, Approval, PeerReview, Logs, Users, Routing];
 
     /// <summary>Every form id the menu can show (menu visibility check).</summary>
-    public static readonly string[] Menu = [MfgCapex, MfgOpex, PackingBag, FuelProc, CommercialService, RawMaterial, Approval, PeerReview, Logs, Users, Routing, Masters, Separation];
+    public static readonly string[] Menu = [MfgCapex, MfgOpex, PackingBag, FuelProc, CommercialService, RawMaterial, Approval, PeerReview, Logs, Users, Routing, Masters, Separation,
+        Reports, ActivityLog, SmeReview, CustomDocument, Rules, Authorisation, SyncUser, MissingEmployees, DiscrepancyReport, SyncErrors, Scheduler, ReleaseAllocation, .. MasterTableDef.All.Keys.Select(MasterTable)];
+
+    /// <summary>Rule 11 – ADMIN users and MDM users with Administration access.</summary>
+    public static readonly string[] Administration = [Users, Routing, Separation, Rules, Authorisation, SyncUser, MissingEmployees, DiscrepancyReport, SyncErrors, Scheduler, ReleaseAllocation];
+    public static bool IsAdministration(string form) => Administration.Contains(form, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Rule 10 – ADMIN users only ("masters", the per-table entries "master-…" and the legacy "mm4col").</summary>
+    public static bool IsMasterMaintenance(string form) =>
+        form.Equals(Masters, StringComparison.OrdinalIgnoreCase) || form.StartsWith("master-", StringComparison.OrdinalIgnoreCase)
+        || form.Equals("mm4col", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Compose screen NFA type (NFA_DOCTYP_MST code) → form id that grants it.</summary>
     public static string? ComposeFormFor(int nfaType) => nfaType switch { 1 => MfgCapex, 2 => MfgOpex, _ => null };
