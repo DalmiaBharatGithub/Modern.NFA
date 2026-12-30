@@ -53,6 +53,13 @@ export default function Topbar({ onToggleMobile, notifications = [], unreadCount
     } catch (e) { toast.error(e); } finally { setPushBusy(false); }
   };
   const initials = (user?.userName || '?').split(' ').map((x) => x[0]).slice(0, 2).join('').toUpperCase();
+  const both = (a, b, join) => [a, b].filter(Boolean).join(join);
+  const profile = [
+    ['fa-solid fa-briefcase', 'Job', user?.job],
+    ['fa-solid fa-location-dot', 'Business / Operating unit', both(user?.businessName, user?.ouName, ' / ')],
+    ['fa-solid fa-sitemap', 'Department', user?.deptName ? `${user.deptName}${user.prgName && user.prgName !== user.deptName ? ` (${user.prgName})` : ''}` : user?.prgName],
+    ['fa-regular fa-id-badge', 'User type', user?.userTypeName],
+  ].filter(([, , v]) => v);
   const today = new Date().toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
 
   return (
@@ -95,13 +102,16 @@ export default function Topbar({ onToggleMobile, notifications = [], unreadCount
       <Dropdown button={({ toggle }) => (
         <button type="button" className="user-chip" onClick={toggle} aria-label="Account menu">
           <span className="avatar">{initials}</span>
-          <span className="user-txt"><b>{user?.userName}</b><small>{user?.userTypeName}</small></span>
+          <span className="user-txt"><b>{user?.userName}</b><small title={user?.job || user?.userTypeName}>{user?.job || user?.userTypeName}</small></span>
           <i className="fa-solid fa-chevron-down small text-body-secondary d-none d-md-inline" />
         </button>
       )}>
         <div className="menu-user">
-          <b>{user?.userName}</b>
+          <b>{both(user?.userCode, (user?.userName || '').toUpperCase(), ' / ')}</b>
           <span>{user?.email}</span>
+          <dl className="menu-profile">
+            {profile.map(([icon, label, value]) => <div key={label}><dt title={label}><i className={icon} aria-hidden="true" /><span className="visually-hidden">{label}</span></dt><dd title={label}>{value}</dd></div>)}
+          </dl>
           <span className="tag tag-accent mt-1"><i className={`fa-solid ${method === 'SSO' ? 'fa-shield-halved' : 'fa-network-wired'}`} />Signed in via {method === 'SSO' ? 'SSO' : 'LDAP'}</span>
         </div>
         {pushAvailable && (

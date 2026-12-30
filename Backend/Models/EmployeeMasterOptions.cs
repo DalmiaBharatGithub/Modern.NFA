@@ -95,7 +95,7 @@ public sealed class EmployeeMasterColumns
     public string Login { get; set; } = string.Empty;
     /// <summary>→ NFA_BUSINESS.NB_DESC</summary>
     public string Business { get; set; } = "business_unit_name";
-    /// <summary>→ NFA_LINE_MASTER.NLM_DESC</summary>
+    /// <summary>→ NFA_LINE_MASTER.NLM_DESC, for units with NFA_OPERATING_UNITS.NOU_MULTI_LINE above 0 (Line 1, Line 2, Line 3, Mines)</summary>
     public string Line { get; set; } = "line_name";
     /// <summary>→ NFA_OPERATING_UNITS.NOU_OU_DESC</summary>
     public string OperatingUnit { get; set; } = "OU";
@@ -103,6 +103,8 @@ public sealed class EmployeeMasterColumns
     public string Department { get; set; } = "department";
     /// <summary>→ NFA_DESIGNATION.ND_DESC</summary>
     public string Designation { get; set; } = "designation";
+    /// <summary>Job of the employee, shown in the account menu of the website.</summary>
+    public string Job { get; set; } = "job";
     /// <summary>Last-change timestamp. Not in the table = every sync pulls the full table.</summary>
     public string UpdatedOn { get; set; } = "updated_on";
     /// <summary>Creation timestamp of the HR4U record, for the report "Missing Employees". Not in the table = the report uses the change date only.</summary>
@@ -132,6 +134,7 @@ public sealed class EmployeeMasterColumns
             OperatingUnit = Pick(OperatingUnit, "OU", "ou_name", "operating_unit", "operating_unit_name", "unit", "unit_name"),
             Department = Pick(Department, "department", "department_name", "dept_name", "dept"),
             Designation = Pick(Designation, "designation", "designation_name"),
+            Job = Pick(Job, "job", "job_name", "job_title"),
             UpdatedOn = Pick(UpdatedOn, "updated_on", "updated_at", "modified_on", "modified_date"),
             CreatedOn = Pick(CreatedOn, "created_on", "created_at", "created_date", "creation_date", "create_date", "created", "insert_date", "inserted_on"),
             LastWorkingDate = Pick(LastWorkingDate, "last_working_date", "last_working_day", "relieving_date", "date_of_leaving"),

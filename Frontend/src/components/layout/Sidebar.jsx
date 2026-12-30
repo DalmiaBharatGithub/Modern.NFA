@@ -67,13 +67,6 @@ export default function Sidebar({ onNavigate, onToggleRail, rail, badges = {} })
       </nav>
 
       <div className="side-foot">
-        <div className="side-card">
-          <div className="eyebrow">Signed in</div>
-          <div><b>{user?.userCode}/{(user?.userName || '').toUpperCase()}</b></div>
-          <div className="side-meta"><i className="fa-solid fa-location-dot" />{user?.businessName}/{user?.ouName}</div>
-          <div className="side-meta"><i className="fa-solid fa-sitemap" />{user?.deptName} ({user?.prgName})</div>
-          <div className="side-meta"><i className="fa-regular fa-id-badge" />{user?.userTypeName}</div>
-        </div>
         <button type="button" className="rail-btn d-none d-lg-flex" onClick={onToggleRail} aria-label={rail ? 'Expand menu' : 'Collapse menu'}>
           <i className="fa-solid fa-angles-left rail-ic" /><span className="rail-txt">Collapse menu</span>
         </button>

@@ -196,8 +196,9 @@ export const API = Object.freeze({
     item: (id) => `/templates/${id}`,                 // DELETE
   },
   agent: {                                       // NAFA chat assistant
-    chat: '/agent/chat',                              // POST { message, context } -> reply
-    query: '/agent/query',                            // POST { filter, intent, removeChip } -> reply
+    start: '/agent/start',                            // GET  financial years, current year, rights
+    chat: '/agent/chat',                              // POST { message, context, financialYear } -> reply
+    query: '/agent/query',                            // POST { filter, intent, removeChip, financialYear } -> reply
     download: (id) => `/agent/exports/${encodeURIComponent(id)}`, // GET  Excel file (owner only, expires)
   },
   push: {                                        // Firebase (FCM) web push

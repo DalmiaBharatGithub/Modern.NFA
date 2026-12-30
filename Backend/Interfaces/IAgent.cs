@@ -7,6 +7,7 @@ namespace NFA.Api.Interfaces;
 
 public interface INafaAgentService
 {
+    Task<AgentStartDto> StartAsync(CurrentUser user, CancellationToken ct);
     Task<AgentReplyDto> ChatAsync(CurrentUser user, AgentChatRequest request, CancellationToken ct);
     Task<AgentReplyDto> QueryAsync(CurrentUser user, AgentQueryRequest request, CancellationToken ct);
     Task<(byte[] Content, string FileName)> DownloadAsync(CurrentUser user, string exportId, CancellationToken ct);

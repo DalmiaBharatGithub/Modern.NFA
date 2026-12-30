@@ -100,6 +100,7 @@ public sealed class EmployeeUserSyncService(
                     foreach (var x in m.Missing) Issue("Created", x.Field, x.Value, x.Problem + "; not set, please complete it");
                     foreach (var (field, text) in new[] { ("Business", e.Business), ("Operating unit", e.OperatingUnit), ("Department", e.Department), ("Designation", e.Designation) })
                         if (string.IsNullOrWhiteSpace(text)) Issue("Created", field, string.Empty, "Empty in HR4U; not set, please complete it");
+                    if (map.MultiLine(m.Unit) && string.IsNullOrWhiteSpace(e.Line)) Issue("Created", "Line", string.Empty, "Empty in HR4U, but the operating unit has several lines; not set, please complete it");
                 }
                 failuresInARow = 0;
             }

@@ -3,7 +3,11 @@ namespace NFA.Api.DTOs;
 public sealed record UserProfileDto(
     long UserId, long UserCode, string UserName, string LoginName, string Email,
     int BusinessId, string BusinessName, int OuId, string OuName, int PrgId, string PrgName, string DeptName,
-    int UserType, string UserTypeName, string Designation, IReadOnlyList<string> Roles);
+    int UserType, string UserTypeName, string Designation, IReadOnlyList<string> Roles)
+{
+    /// <summary>dbo.employee_master.job; empty when HR4U has no job for the employee.</summary>
+    public string Job { get; init; } = string.Empty;
+}
 
 public sealed record AuthResultDto(string AccessToken, int ExpiresIn, UserProfileDto User);
 

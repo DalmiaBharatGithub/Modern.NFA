@@ -7,7 +7,7 @@
     <RootNamespace>NFA.Api</RootNamespace>
     <AssemblyName>NFA.Api</AssemblyName>
     <!-- Shown on the top bar of the website -->
-    <Version>1.2.8</Version>
+    <Version>1.2.9</Version>
     <InvariantGlobalization>false</InvariantGlobalization>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);1591</NoWarn>

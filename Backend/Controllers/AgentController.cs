@@ -11,6 +11,11 @@ namespace NFA.Api.Controllers;
 [Route("api/agent")]
 public sealed class AgentController(INafaAgentService agent) : BaseApiController
 {
+    /// <summary>Financial years to choose from and what the user may do.</summary>
+    [HttpGet("start")]
+    [ProducesResponseType(typeof(ApiResponse<AgentStartDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Start(CancellationToken ct) => Envelope(await agent.StartAsync(CurrentUser, ct));
+
     /// <summary>Send one chat message. Pass the previous reply's <c>filter</c> as <c>context</c> to narrow results.</summary>
     [HttpPost("chat"), EnableRateLimiting("agent")]
     [ProducesResponseType(typeof(ApiResponse<AgentReplyDto>), StatusCodes.Status200OK)]

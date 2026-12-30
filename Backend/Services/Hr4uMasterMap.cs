@@ -6,7 +6,7 @@ namespace NFA.Api.Services;
 
 /// <summary>
 /// Finds the NFA master codes for the texts of one HR4U employee (dbo.employee_master):
-///   business_unit_name → NFA_BUSINESS.NB_DESC → NB_CODE              line_name   → NFA_LINE_MASTER.NLM_DESC → NLM_CODE (of the user's unit)
+///   business_unit_name → NFA_BUSINESS.NB_DESC → NB_CODE              line_name   → NFA_LINE_MASTER.NLM_DESC → NLM_CODE (of the user's unit, only when NOU_MULTI_LINE &gt; 0)
 ///   OU                 → NFA_OPERATING_UNITS.NOU_OU_DESC → NOU_CODE  designation → NFA_DESIGNATION.ND_DESC  → ND_CODE
 ///   department         → NFA_FUNCTIONS.NF_FUNCTION_HRNM → NF_GROUP = COMMON_FUNCTION_GROUP.CFG_CODE (NUM_USER_PRG)
 /// Upper / lower case and spaces do not matter. When there is no such name, the letters and digits alone are compared ("Civil &amp; Mech." = "Civil and Mech"),
@@ -18,6 +18,7 @@ public sealed class Hr4uMasterMap
     private Dictionary<string, List<int>> _departments = [];
     private HashSet<string> _withoutGroup = [], _inactive = [];
     private List<string> _names = [];   // active departments as written in the master, for the hint
+    private HashSet<int> _multiLine = [];   // units with NOU_MULTI_LINE > 0
     private ILookup<string, (int Code, int Ou)> _lines = Array.Empty<(string, (int, int))>().ToLookup(x => x.Item1, x => x.Item2);
 
     public static async Task<Hr4uMasterMap> LoadAsync(IDbSession db, CancellationToken ct)
@@ -34,7 +35,8 @@ public sealed class Hr4uMasterMap
         };
         map._lines = (await db.QueryAsync("SELECT NLM_CODE, NLM_OU, NLM_DESC FROM NFA_LINE_MASTER WHERE ISNULL(NLM_ACTIVE, 1) = 1",
                 r => (Code: r.Int("NLM_CODE"), Ou: r.Int("NLM_OU"), Desc: r.Str("NLM_DESC")), ct: ct))
-            .ToLookup(x => Norm(x.Desc), x => (x.Code, x.Ou));
+            .SelectMany(x => new[] { (Key: Norm(x.Desc), x.Code, x.Ou), (Key: Loose(x.Desc), x.Code, x.Ou) }).ToLookup(x => x.Key, x => (x.Code, x.Ou));
+        map._multiLine = (await db.QueryAsync("SELECT NOU_CODE FROM NFA_OPERATING_UNITS WHERE NOU_MULTI_LINE > 0", r => r.Int("NOU_CODE"), ct: ct)).ToHashSet();
 
         // The HR name decides; the initials are the second choice, for a text such as "CPM" in HR4U.
         var departments = await db.QueryAsync("SELECT ISNULL(G.CFG_CODE, 0) CFG_CODE, CAST(F.NF_FUNCTION_HRNM AS NVARCHAR(250)) NF_NAME, G.CFG_DESC FROM NFA_FUNCTIONS F LEFT JOIN COMMON_FUNCTION_GROUP G ON G.CFG_CODE = F.NF_GROUP WHERE F.NF_ACTIVE = 1 ORDER BY F.NF_CODE",
@@ -58,8 +60,16 @@ public sealed class Hr4uMasterMap
     /// <summary>Departments with this name; more than one = not unique, the administrator has to choose.</summary>
     public IReadOnlyList<int> PrGroups(string? text) => string.IsNullOrWhiteSpace(text) ? [] : _departments.TryGetValue(Norm(text), out var codes) || _departments.TryGetValue(Loose(text), out codes) ? codes : [];
 
-    /// <summary>Line of the given Operating Unit; other units use the same line names.</summary>
-    public int Line(string? text, int ou) => string.IsNullOrWhiteSpace(text) ? 0 : _lines[Norm(text)].Where(l => l.Ou == ou).Select(l => l.Code).DefaultIfEmpty(0).Min();
+    /// <summary>The unit has the multi-line flag: the line of its users comes from HR4U.</summary>
+    public bool MultiLine(int ou) => _multiLine.Contains(ou);
+
+    /// <summary>Line of the given Operating Unit; other units use the same line names. "Line-1" and "LINE 1" are the same, when only one line of the unit fits.</summary>
+    public int Line(string? text, int ou)
+    {
+        if (string.IsNullOrWhiteSpace(text) || !MultiLine(ou)) return 0;
+        List<int> Of(string key) => _lines[key].Where(l => l.Ou == ou).Select(l => l.Code).Distinct().ToList();
+        return Of(Norm(text)) is { Count: > 0 } exact ? exact.Min() : Of(Loose(text)) is { Count: 1 } loose ? loose[0] : 0;
+    }
 
     private static int Find(Dictionary<string, int> map, string? text) => !string.IsNullOrWhiteSpace(text) && (map.TryGetValue(Norm(text), out var code) || map.TryGetValue(Loose(text), out code)) ? code : 0;
 
@@ -131,7 +141,9 @@ public sealed class Hr4uMasterMap
         if (groups.Count > 1 && group == 0) missing.Add(("Department", e.Department!.Trim(), $"Several departments have this name (codes {string.Join(", ", groups.Take(10))})"));
         else if (group == 0 && !string.IsNullOrWhiteSpace(e.Department)) missing.Add(("Department", e.Department.Trim(), DepartmentProblem(e)));
         var designation = Check("Designation", e.Designation, Designation(e.Designation), "NFA_DESIGNATION.ND_DESC");
-        var line = Check("Line", e.Line, Line(e.Line, unit > 0 ? unit : currentUnit), "NFA_LINE_MASTER.NLM_DESC for the operating unit");
+        // Without the multi-line flag the line of HR4U is not looked at: no match, no message, and the present line of the user stays.
+        var ou = unit > 0 ? unit : currentUnit;
+        var line = MultiLine(ou) ? Check("Line", e.Line, Line(e.Line, ou), "NFA_LINE_MASTER.NLM_DESC for the operating unit") : 0;
         return new Hr4uMatch(business, unit, group, designation, line, missing);
     }
 }

@@ -43,7 +43,7 @@ public sealed class ApprovalService(
         if (q.Proposal is { Length: > 0 }) { where.Add("A.NDM_PROPOSAL_TEXT LIKE @Prop ESCAPE '\\'"); p.Add("Prop", "%" + LookupService.EscapeLike(q.Proposal.Trim()) + "%"); }
 
         var sql =
-            "SELECT * FROM (SELECT DISTINCT B.NFA_ID, A.NDM_DOCUMENT_NO, D.NDT_CODE, D.NDT_DESC, A.NDM_PROPOSAL_TEXT, A.NDM_DOC_YEAR, A.NDM_PROPOSAL_COST, " +
+            "SELECT * FROM (SELECT DISTINCT B.NFA_ID, A.NDM_DOCUMENT_NO, D.NDT_CODE, D.NDT_DESC, (SELECT TOP(1) TY.NDM_DESC FROM NFA_DOCTYP_MST TY WHERE TY.NDM_CODE = D.FK_NDM_CODE) NFA_TYPE, A.NDM_PROPOSAL_TEXT, A.NDM_DOC_YEAR, A.NDM_PROPOSAL_COST, " +
             "A.NDM_CR_LOGIN, A.NDM_CR_DATE, B.NFA_RECEIVE_DATE, B.NFA_ACTION_FLAG, B.NFA_CHANGE_MODE, A.NDM_INITIALS, C.NB_DESC, A.NDM_BUSINESS, " +
             "ISNULL(E.NUM_HR_REPRESENTATION,0) NUM_HR_REPRESENTATION, E.NUM_USER_TYPE, " +
             "ISNULL((SELECT TOP(1) NDT_FIELD_VALUE FROM NFA_DOCUMENT_TRN B1 WHERE B1.NDT_DOCUMENT_NUMBER = A.NDM_DOCUMENT_NO AND B1.NDT_FIELD = 'selectedOU'), CAST(A.NDM_OU AS VARCHAR(20))) DOCOU, " +
@@ -83,7 +83,9 @@ public sealed class ApprovalService(
             r.Str("DEP_NAME"), Math.Max(0, (int)(today - (received ?? created ?? today).Date).TotalDays), r.Int("ATTACHMENTS"),
             r.Int("NUM_HR_REPRESENTATION") > 0, smeButton,
             opt.TsmUserTypeId > 0 && r.Int("NUM_USER_TYPE") == opt.TsmUserTypeId && r.Int("NDT_CODE") == opt.TsmDocumentTypeId,
-            r.Str("NDM_INITIALS"), r.Int("NFA_CHANGE_MODE"), r.Str("SLA_TEXT"), r.Str("QUANTITY"));
+            r.Str("NDM_INITIALS"), r.Int("NFA_CHANGE_MODE"), r.Str("SLA_TEXT"), r.Str("QUANTITY"),
+            // The group of the document type (NFA_DOCTYP_MST); a type without a group shows its own name.
+            r.Str("NFA_TYPE") is { Length: > 0 } type ? type : r.Str("NDT_DESC"));
     }
 
     public async Task<IReadOnlyList<OptionDto>> ReturnUsersAsync(CurrentUser user, long nfaId, CancellationToken ct)

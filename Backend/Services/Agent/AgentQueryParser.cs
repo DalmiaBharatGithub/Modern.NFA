@@ -17,15 +17,36 @@ public sealed class AgentInterpretation
     public bool CreatedByMe { get; set; }
     public bool ApprovedByMe { get; set; }
     public bool PendingWithMe { get; set; }
+    public bool MyDepartment { get; set; }
+    public bool MyUnit { get; set; }
+    /// <summary>"by the same creator": the creator of the NFA shown before.</summary>
+    public bool SameCreator { get; set; }
+    /// <summary>The question is about money: total, average, or cost by something.</summary>
+    public bool CostQuestion { get; set; }
+    public bool Grouped { get; set; }
+    /// <summary>The one value asked for an NFA ("cost of NFA 123"); empty = the whole card.</summary>
+    public string? Field { get; set; }
+    public string? UnknownDepartment { get; set; }
+    /// <summary>"What is its cost?": about the NFA shown before.</summary>
+    public bool AboutShown { get; set; }
 }
 
 /// <summary>Names the parser can recognise (loaded from the database by the service).</summary>
-public sealed record AgentVocabulary(IReadOnlyList<(int Id, string Name)> Plants);
+public sealed record AgentVocabulary(IReadOnlyList<(int Id, string Name)> Plants)
+{
+    public IReadOnlyList<AgentNameDto> Departments { get; init; } = [];
+    /// <summary>The names of the departments in HR4U (NF_FUNCTION_HRNM) with the code of the department.</summary>
+    public IReadOnlyList<AgentNameDto> DepartmentAliases { get; init; } = [];
+    public IReadOnlyList<AgentNameDto> Types { get; init; } = [];
+    public IReadOnlyList<AgentNameDto> DocTypes { get; init; } = [];
+    public IReadOnlyList<AgentNameDto> Businesses { get; init; } = [];
+}
 
 /// <summary>
 /// Built-in, offline language understanding for NAFA. Deterministic and unit-tested; no data leaves the server.
 /// Supports: NFA number (running number only), counts, lists, Excel export, FY, plant, date / month ranges,
-/// created by, approved by, pending with, status, keyword, and narrowing of the previous result.
+/// created by, approved by, pending with, status, keyword, cost, department, types, business, budget, linked proposal, release strategy,
+/// highest / lowest, totals by group, and narrowing of the previous result.
 /// </summary>
 public sealed partial class AgentQueryParser : IAgentInterpreter
 {
@@ -44,9 +65,12 @@ public sealed partial class AgentQueryParser : IAgentInterpreter
     [GeneratedRegex(@"^\s*(hi|hello|hey|namaste|good (morning|afternoon|evening))\b[\s!.]*$")] private static partial Regex GreetRx();
     [GeneratedRegex(@"\b(help|what can you do|how to use|examples?)\b")] private static partial Regex HelpRx();
     [GeneratedRegex(@"\b(excel|xlsx|export|download|spreadsheet|sheet)\b")] private static partial Regex ExportRx();
-    [GeneratedRegex(@"\b(how many|count|number of|total|no\. of|no of)\b")] private static partial Regex CountRx();
+    [GeneratedRegex(@"\b(how many|count|number of|total|no\. of|no of|sum|average|avg)\b")] private static partial Regex CountRx();
     [GeneratedRegex(@"\b(list|show|find|search|which|give|display|get|fetch|all)\b")] private static partial Regex ListRx();
     [GeneratedRegex(@"^\s*(only|just|and|also|now|narrow|filter|then|of these|among|within|out of)\b|\b(these|them|those|this list|the above|above results|current results|same)\b")] private static partial Regex NarrowRx();
+    /// <summary>"Show the list" after a count: the list of what was counted.</summary>
+    [GeneratedRegex(@"^\s*(?:(?:show|give|see|open|display|get)\s+)?(?:me\s+)?(?:the\s+|this\s+|that\s+)?list\s*[.!?]*$")] private static partial Regex ShowListRx();
+    [GeneratedRegex(@"\bsame\s+(?:creator|owner|initiator|person|user)\b")] private static partial Regex SameCreatorRx();
 
     [GeneratedRegex(@"\b(?:this|current)\s+(?:fy|financial year)\b")] private static partial Regex FyThisRx();
     [GeneratedRegex(@"\b(?:last|previous|prev)\s+(?:fy|financial year)\b")] private static partial Regex FyLastRx();
@@ -56,8 +80,10 @@ public sealed partial class AgentQueryParser : IAgentInterpreter
     public Task<AgentInterpretation?> InterpretAsync(string message, AgentVocabulary vocabulary, DateOnly today, CancellationToken ct) =>
         Task.FromResult<AgentInterpretation?>(Parse(message, vocabulary, today));
 
-    public AgentInterpretation Parse(string message, AgentVocabulary vocabulary, DateOnly today)
+    /// <param name="financialYear">Start of the selected financial year: a month without a year is a month of this one.</param>
+    public AgentInterpretation Parse(string message, AgentVocabulary vocabulary, DateOnly today, int? financialYear = null)
     {
+        var original = Regex.Replace(message ?? string.Empty, @"\s+", " ").Trim();
         var m = Regex.Replace((message ?? string.Empty).ToLowerInvariant(), @"\s+", " ").Trim();
         var r = new AgentInterpretation();
         if (m.Length == 0 || GreetRx().IsMatch(m)) { r.Intent = "help"; return r; }
@@ -67,23 +93,40 @@ public sealed partial class AgentQueryParser : IAgentInterpreter
         var rest = m;
 
         ExtractFinancialYears(ref rest, f, today);
-        ExtractDates(ref rest, f, today);
-        ExtractPeople(ref rest, r);
+        if (SameCreatorRx().IsMatch(m)) return new AgentInterpretation { Intent = "list", SameCreator = true };
+        ExtractNumbersAndBudget(ref rest, f);
+        ExtractCost(ref rest, f);
+        ExtractDates(ref rest, f, today, financialYear);
+        ExtractOrderAndGroup(ref rest, r);
+        // "my department" first: "my" alone means that I created the NFA.
+        var mine = Regex.Replace(rest, @"\bmy (department|dept|plant|unit|operating unit|ou)\b", "MY $1");
+        ExtractPeople(ref mine, r);
+        rest = mine.Replace("MY ", "my ");
         ExtractStatuses(ref rest, f);
         ExtractKeyword(ref rest, f);
+        ExtractNames(ref rest, original, r, vocabulary);
         ExtractPlants(rest, f, vocabulary);
         ExtractDocNumbers(rest, f);
+        if (f.HasDocument && !ExportRx().IsMatch(m) && !CountRx().IsMatch(m))
+        {
+            // "Is NFA 123 approved?" asks for the status; it does not search approved NFAs only.
+            r.Field = AskedField(m);
+            f.Statuses.Clear(); f.Budget = null; f.SortBy = null; f.Top = null; f.GroupBy = null;
+            r.CostQuestion = r.Grouped = false;
+        }
+        else if (Regex.IsMatch(m, @"\b(?:its|this nfa|that nfa|this one|that one)\b")) { r.AboutShown = true; r.Field = AskedField(m); }
 
-        var hasFilters = !f.IsEmpty || r.CreatedByMe || r.ApprovedByMe || r.PendingWithMe;
+        var hasFilters = !f.IsEmpty || r.CreatedByMe || r.ApprovedByMe || r.PendingWithMe || r.MyDepartment || r.MyUnit || r.UnknownDepartment is not null;
         if (ExportRx().IsMatch(m)) r.Intent = "export";
-        else if (CountRx().IsMatch(m)) r.Intent = "count";
-        else if (f.DocNumbers.Count > 0) r.Intent = "detail";
+        else if (r.AboutShown && !hasFilters) r.Intent = "detail";
+        else if (CountRx().IsMatch(m) || r.Grouped || r.CostQuestion) r.Intent = "count";
+        else if (f.HasDocument) r.Intent = "detail";
         else if (hasFilters || ListRx().IsMatch(m)) r.Intent = "list";
         else if (HelpRx().IsMatch(m)) r.Intent = "help";
         else r.Intent = "unknown";
 
         // Narrowing: explicit words, or an export / count / list with no new search words at all.
-        r.Merge = NarrowRx().IsMatch(m) || (r.Intent is "export" && !hasFilters) || (r.Intent is "count" && !hasFilters);
+        r.Merge = NarrowRx().IsMatch(m) || (r.Intent is "export" && !hasFilters) || (r.Intent is "count" && !hasFilters && !Regex.IsMatch(m, @"\bnfas?\b")) || (r.Intent is "list" && !hasFilters && ShowListRx().IsMatch(m));
         return r;
     }
 
@@ -142,8 +185,11 @@ public sealed partial class AgentQueryParser : IAgentInterpreter
 
     // ------------------------------------------------------------------ dates
 
-    private static void ExtractDates(ref string s, AgentFilterDto f, DateOnly today)
+    private static void ExtractDates(ref string s, AgentFilterDto f, DateOnly today, int? fy = null)
     {
+        // "changed in May", "modified since 1 June": the date of the last change
+        var byChange = Regex.IsMatch(s, @"\b(?:changed|modified|updated|edited)\s+(?:in|on|during|between|from|since|after|before|till|until|today|yesterday|this|last)\b");
+        int GuessYear(int month, DateOnly day) => fy is { } start ? (month >= 4 ? start : start + 1) : month <= day.Month ? day.Year : day.Year - 1;
         DateOnly? from = null, to = null;
 
         // explicit date range
@@ -195,9 +241,8 @@ public sealed partial class AgentQueryParser : IAgentInterpreter
         if (from is { } a && to is { } b && b < a) (from, to) = (b, a);
         if (from is not null) f.FromDate = from.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         if (to is not null) f.ToDate = to.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        f.ByChangeDate = byChange && (from is not null || to is not null);
     }
-
-    private static int GuessYear(int month, DateOnly today) => month <= today.Month ? today.Year : today.Year - 1;
 
     private static int MonthNo(string m) => m[..3] switch
     {
@@ -305,7 +350,7 @@ public sealed partial class AgentQueryParser : IAgentInterpreter
         var lists = new List<string>();
         var a = Regex.Match(s, @"\b(?:nfa|document|doc)\s*(?:no\.?|number|num|#)?\s*[:#]?\s*(\d{1,7}(?:\s*(?:,|and|&)\s*\d{1,7})*)\b");
         if (a.Success) lists.Add(a.Groups[1].Value);
-        var b = Regex.Match(s, @"\b(?:details?|detail of|show|open|find|get|status|info|information)\s+(?:of|for|on|about)?\s*#?(\d{1,7})\b");
+        var b = Regex.Match(s, @"\b(?:details?|detail of|show|open|find|get|status|info|information|cost|value|amount|department|plant|unit|business|budget|type|owner|creator|subject|created|approve|approved|is)\s+(?:of|for|on|about)?\s*#?(\d{1,7})\b");
         if (b.Success) lists.Add(b.Groups[1].Value);
         var c = Regex.Match(s, @"^\s*#?\s*(\d{1,7}(?:\s*(?:,|and|&)\s*\d{1,7})*)\s*\??\s*$");
         if (c.Success) lists.Add(c.Groups[1].Value);

@@ -19,6 +19,7 @@ export const demoUser = {
   userId: 1001, userCode: 50231, userName: 'Santosh Dash', email: 'santosh.dash@example.com',
   businessId: 1, businessName: 'Cement', ouId: 11, ouName: 'Corporate Office', prgId: 201, deptName: 'Information Technology', prgName: 'IT',
   userType: 4, userTypeName: 'Admin', roles: ['NFA.User', 'NFA.Approver', 'NFA.Admin'],
+  job: 'Senior Manager - IT Applications',
 };
 
 export const operatingUnits = [

@@ -164,13 +164,13 @@ public sealed class AuthService(
     }
 
     public async Task<UserProfileDto> GetProfileAsync(long userId, CancellationToken ct) =>
-        WithRoles(await users.FindByIdAsync(userId, ct) ?? throw new UnauthorizedAppException("Your account is no longer active. Please contact your administrator."));
+        WithRoles(await users.WithJobAsync(await users.FindByIdAsync(userId, ct) ?? throw new UnauthorizedAppException("Your account is no longer active. Please contact your administrator."), ct));
 
     public Task<PermissionDto> GetPermissionsAsync(long userId, string formId, CancellationToken ct) => users.GetPermissionsAsync(userId, formId, ct);
 
     private async Task<(AuthResultDto, string)> IssueAsync(UserProfileDto profile, string method, string? ip, CancellationToken ct)
     {
-        profile = WithRoles(profile);
+        profile = WithRoles(await users.WithJobAsync(profile, ct));
         var (access, expiresIn) = tokens.CreateAccessToken(profile, method);
         var refresh = tokens.CreateRefreshToken();
         await refreshStore.SaveAsync(profile.UserId, tokens.Hash(refresh),

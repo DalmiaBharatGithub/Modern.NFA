@@ -13,6 +13,13 @@
 .nafa-head-txt b { font: 700 16px/1.2 var(--font); letter-spacing: .06em; }
 .nafa-head-txt span { font-size: 12px; color: #d3e3f1; display: inline-flex; align-items: center; gap: 6px; }
 .nafa-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--brand-green); display: inline-block; }
+.nafa-year { display: inline-flex; align-items: center; gap: 5px; margin: 0; font-size: 12px; color: #d3e3f1; }
+.nafa-year select { height: 30px; padding: 0 6px; border-radius: 8px; border: 1px solid rgba(255,255,255,.35); background: rgba(255,255,255,.12); color: #fff; font: 600 12.5px/1 var(--font); }
+.nafa-year select option { color: #1b2430; background: #fff; }
+.nafa-count-cost { margin-left: 14px; font-size: 20px !important; }
+.nafa-cost { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; font-size: 12px; } .nafa-cost > div { display: flex; gap: 5px; } .nafa-cost dt { color: var(--muted); font-weight: 500; } .nafa-cost dd { margin: 0; font-weight: 600; }
+.nafa-group { width: 100%; border-collapse: collapse; font-size: 12px; } .nafa-group th { font: 600 10.5px/1.2 var(--font-cond); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 4px 0; border-bottom: 1px solid var(--line); }
+.nafa-group td { padding: 4px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } .nafa-group th:nth-child(n+2), .nafa-group td:nth-child(n+2) { text-align: right; white-space: nowrap; padding-left: 10px; }
 .nafa-icon { width: 32px; height: 32px; border-radius: 8px; border: 1px solid rgba(255,255,255,.25); background: rgba(255,255,255,.08); color: #fff; display: inline-grid; place-items: center; }
 .nafa-icon:hover { background: rgba(255,255,255,.2); }
 
@@ -54,7 +61,6 @@
 .nafa-bar { display: grid; grid-template-columns: 96px 1fr 36px; align-items: center; gap: 8px; font-size: 12px; }
 .nafa-bar i { height: 8px; border-radius: 4px; background: var(--series); display: block; min-width: 3px; }
 .nafa-bar b { text-align: right; }
-.nafa-plants { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 11.5px; color: var(--ink-2); border-top: 1px dashed var(--line); padding-top: 6px; }
 
 .nafa-table-wrap { margin-top: 8px; max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .nafa-table { width: 100%; border-collapse: collapse; font-size: 12px; }

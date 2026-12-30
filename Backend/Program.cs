@@ -116,6 +116,7 @@ builder.Services.AddSingleton<AgentQueryParser>();
 builder.Services.AddHttpClient<AzureOpenAiInterpreter>();
 builder.Services.AddHttpClient<IClarificationValidationService, ClarificationValidationService>();
 builder.Services.AddSingleton<IAgentExportStore, AgentExportStore>();
+builder.Services.AddScoped<AgentReadOnlyDb>();
 builder.Services.AddScoped<AgentQueryRepository>();
 builder.Services.AddScoped<INafaAgentService, NafaAgentService>();
 

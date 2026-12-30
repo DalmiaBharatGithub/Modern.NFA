@@ -12,7 +12,7 @@ namespace NFA.Api.Services;
 /// After LDAP / SSO validation NUM_USER_MAIL is searched first, then NUM_USER_WITHOUT_DOMAIN.
 /// Users missing from NFA_USER_MASTER are added by an administrator (User Maintenance → Import from HR4U).
 /// </summary>
-public sealed class UserDirectory(IDbExecutor db, IOptions<ApplicationOptions> app) : IUserDirectory
+public sealed class UserDirectory(IDbExecutor db, IOptions<ApplicationOptions> app, IEmployeeMirrorStore? employees = null, ILogger<UserDirectory>? logger = null) : IUserDirectory
 {
     private const string ProfileSql =
         "SELECT TOP(1) A.NUM_USER_ID, A.NUM_USER_CODE, A.NUM_USER_WITHOUT_DOMAIN, A.NUM_USER_NAME, A.NUM_USER_MAIL, A.NUM_USER_BUSINESS, " +
@@ -41,6 +41,25 @@ public sealed class UserDirectory(IDbExecutor db, IOptions<ApplicationOptions> a
 
     public Task<UserProfileDto?> FindByIdAsync(long userId, CancellationToken ct) =>
         db.QueryFirstOrDefaultAsync(ProfileSql + "AND A.NUM_USER_ID = @Id", Map, new { Id = userId }, ct: ct);
+
+    /// <summary>Job from the HR4U copy, found by e-mail, else by employee code. Only shown on the screen, so it never stops or delays a sign-in.</summary>
+    public async Task<UserProfileDto> WithJobAsync(UserProfileDto user, CancellationToken ct)
+    {
+        if (employees is null) return user;
+        try
+        {
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(3));
+            var e = (user.Email.Length > 0 ? await employees.FindByEmailAsync(user.Email, limit.Token) : null)
+                ?? (user.UserCode > 0 ? await employees.FindByCodeAsync(user.UserCode.ToString(System.Globalization.CultureInfo.InvariantCulture), limit.Token) : null);
+            return e?.Job is { Length: > 0 } job ? user with { Job = job } : user;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger?.LogWarning("The job of user {User} could not be read from the HR4U copy: {Message}", user.UserId, ex.Message);
+            return user;
+        }
+    }
 
     /// <summary>Rights for one form, decided by <see cref="PermissionRules"/> (values 1 = yes, 0 = no for the UI).</summary>
     public async Task<PermissionDto> GetPermissionsAsync(long userId, string formId, CancellationToken ct)

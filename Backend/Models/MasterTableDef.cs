@@ -123,6 +123,8 @@ public sealed record MasterTableDef(
                     new MasterColumn("NOU_OU_DESC", "Operating Unit", "text", Required: true, MaxLen: 25),
                     new MasterColumn("NOU_BUSINESS", "Business Code", "int"),
                     new MasterColumn("NOU_PLANT_NONPLANT", "Plant / Non-Plant", "int"),
+                    // Above 0: the HR4U synchronisation takes the line of the users of this unit from employee_master.line_name.
+                    new MasterColumn("NOU_MULTI_LINE", "Multi Line (1 = Yes, 0 = No)", "int"),
                 }, ["CR_DATE", "CR_USER", "CH_DATE", "CH_USER"]),
 
             ["region"] = new("region", "NFA_REGION", "NR_CODE", false, "Region", "NR_ACTIVE",

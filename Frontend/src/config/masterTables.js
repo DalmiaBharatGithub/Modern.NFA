@@ -76,7 +76,8 @@ export const MASTER_TABLES = {
   'operating-units': def('operating-units', { table: 'NFA_OPERATING_UNITS', pk: 'NOU_CODE', pkIdentity: true, title: 'Operating Units', icon: 'fa-solid fa-sitemap', activeCol: 'NOU_ACTIVE',
     columns: [col('NOU_OU_DESC', 'Operating Unit', 'text', { required: true, maxLen: 25 }),
       col('NOU_BUSINESS', 'Business Code', 'select', { source: 'business' }),
-      col('NOU_PLANT_NONPLANT', 'Plant / Non-Plant', 'select', { options: [{ value: 1, label: 'Plant' }, { value: 2, label: 'Non-Plant' }] })] }),
+      col('NOU_PLANT_NONPLANT', 'Plant / Non-Plant', 'select', { options: [{ value: 1, label: 'Plant' }, { value: 2, label: 'Non-Plant' }] }),
+      col('NOU_MULTI_LINE', 'Multi Line', 'select', { options: [{ value: 1, label: 'Yes' }, { value: 0, label: 'No' }] })] }),
 
   region: def('region', { table: 'NFA_REGION', pk: 'NR_CODE', pkIdentity: false, title: 'Region', icon: 'fa-solid fa-map-location-dot', activeCol: 'NR_ACTIVE',
     columns: [col('NR_DESC', 'Region', 'text', { required: true, maxLen: 50 })] }),

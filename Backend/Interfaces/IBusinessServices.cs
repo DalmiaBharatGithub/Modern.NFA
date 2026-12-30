@@ -7,6 +7,8 @@ namespace NFA.Api.Interfaces;
 public interface IUserDirectory
 {
     Task<UserProfileDto?> FindByLoginOrEmailAsync(string loginOrEmail, CancellationToken ct);
+    /// <summary>Adds the job of the employee (dbo.employee_master.job).</summary>
+    Task<UserProfileDto> WithJobAsync(UserProfileDto user, CancellationToken ct) => Task.FromResult(user);
     Task<UserProfileDto?> FindByIdAsync(long userId, CancellationToken ct);
     Task<PermissionDto> GetPermissionsAsync(long userId, string formId, CancellationToken ct);
     Task<bool> HasAccessAsync(CurrentUser user, string formId, CancellationToken ct);

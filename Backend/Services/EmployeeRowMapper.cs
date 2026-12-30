@@ -37,6 +37,6 @@ internal static class EmployeeRowMapper
             name = string.Join(' ', new[] { name, Get("middle_name"), Get("last_name") }.Where(x => x is not null));
         return new EmployeeMasterRecord(
             code, EmployeeMasterRecord.ParseCode(code), name ?? string.Empty, Get(c.Email) ?? string.Empty, Get(c.Login),
-            Get(c.Business), Get(c.OperatingUnit), Get(c.Department), Get(c.Designation), updatedOn, values, Get(c.Line));
+            Get(c.Business), Get(c.OperatingUnit), Get(c.Department), Get(c.Designation), updatedOn, values, Get(c.Line), Get(c.Job));
     }
 }

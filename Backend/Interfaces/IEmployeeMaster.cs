@@ -7,7 +7,7 @@ namespace NFA.Api.Interfaces;
 public sealed record EmployeeMasterRecord(
     string EmployeeCode, long? EmployeeNumber, string Name, string Email, string? Login,
     string? Business, string? OperatingUnit, string? Department, string? Designation,
-    DateTime? SourceUpdatedOn, IReadOnlyDictionary<string, object?> Values, string? Line = null)
+    DateTime? SourceUpdatedOn, IReadOnlyDictionary<string, object?> Values, string? Line = null, string? Job = null)
 {
     /// <summary>"12345" -> 12345, "DBL012345" -> 12345 (matches NFA_USER_MASTER.NUM_USER_CODE).</summary>
     public static long? ParseCode(string? raw)

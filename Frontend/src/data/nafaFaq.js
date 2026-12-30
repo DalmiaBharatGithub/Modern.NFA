@@ -153,6 +153,14 @@ const tokenize = (s) => (s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').spl
  * Score the message against every FAQ entry and return the best match when it is confident enough, together
  * with a few related questions. Returns null when nothing matches well (the caller then falls back to the API).
  */
+/** "How do I …", or one of the questions of this list: a question about the application, also when it holds a word such as "returned" or "export". */
+export function isHowTo(text) {
+  const plain = (s) => (s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const t = plain(text);
+  return NAFA_FAQ.some((e) => plain(e.q) === t)
+    || (/^(how (do|does|can|to|should|is|are)|why|where (do|can)|can (i|the creator)|what happens)\b/.test(t) && !/\d{2,}/.test(t));
+}
+
 export function matchFaq(text) {
   const words = tokenize(text);
   if (words.length === 0) return null;

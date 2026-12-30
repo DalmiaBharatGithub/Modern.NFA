@@ -5,7 +5,7 @@ public sealed record ApprovalItemDto(
     decimal Cost, string Title, string ProposalText, string FinancialYear, DateTime? CreatedOn, DateTime? ReceivedOn,
     string Owner, string Business, int BusinessId, int OuCode, string OuName, int DeptCode, string DeptName,
     int WithYouDays, int Attachments, bool HrRepresentation, bool SmeInitiator, bool TsmEnabled,
-    string Initials, int ChangeMode, string SlaText, string Quantity);
+    string Initials, int ChangeMode, string SlaText, string Quantity, string NfaTypeName);
 
 public sealed record VendorAddressDto(
     string Vendor, string Address1, string Address2, string City, string District, string State,
