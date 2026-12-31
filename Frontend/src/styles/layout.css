@@ -20,20 +20,28 @@
 .nav-badge { margin-left: auto; min-width: 22px; padding: 0 6px; border-radius: 999px; background: rgba(255,255,255,.12); font: 600 11px/18px var(--font); text-align: center; font-variant-numeric: tabular-nums; }
 .nav-badge.hot { background: var(--orange); color: #10202c; }
 .nav-btn.on .nav-badge { background: var(--accent-soft); color: var(--accent-text); }
-.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
-.rail-btn { display: flex; align-items: center; gap: 10px; border: 0; background: transparent; color: var(--side-muted); padding: 8px 10px; border-radius: 8px; font-size: 12.5px; }
-.rail-btn:hover { background: var(--side-hover); color: #fff; }
-.rail-ic { width: 18px; text-align: center; transition: transform .15s; }
+.side-pin { position: absolute; top: 10px; right: 10px; z-index: 1; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: var(--side-muted); font-size: 14px; }
+.side-pin i { transform: rotate(45deg); transition: transform .15s; }
+.side-pin:hover { background: var(--side-hover); color: #fff; }
+.side-pin.on { background: var(--side-hover); color: #fff; }
+.side-pin.on i { transform: none; }
 
 @media (min-width: 1025px) {
-  .app.rail { grid-template-columns: var(--side-w-rail) minmax(0, 1fr); }
-  .app.rail .brand-txt, .app.rail .nav-label, .app.rail .nav-txt, .app.rail .rail-txt, .app.rail .logo { display: none; }
-  .app.rail .logo-mark { display: block; }
-  .app.rail .brand { align-items: center; padding-inline: 0; }
-  .app.rail .nav-btn, .app.rail .rail-btn { justify-content: center; padding: 10px 0; position: relative; }
-  .app.rail .nav-badge { position: absolute; top: 3px; right: 5px; min-width: 16px; padding: 0 4px; font-size: 9.5px; line-height: 15px; }
-  .app.rail .rail-ic { transform: rotate(180deg); }
+  /* Not pinned: the page keeps the width beside the strip, and the open menu lies over it. */
+  .app.unpinned { grid-template-columns: var(--side-w-rail) minmax(0, 1fr); }
+  .app.unpinned .side { width: var(--side-w); transition: width .16s ease; box-shadow: var(--shadow-lg); }
+  .app.rail .side { width: var(--side-w-rail); box-shadow: none; scrollbar-width: none; }
+  /* The texts are only invisible, so no line moves when the menu opens. */
+  .app.unpinned .brand-txt { white-space: nowrap; }
+  .app.rail .brand-txt, .app.rail .nav-txt, .app.rail .nav-caret { opacity: 0; }
+  .app.rail .brand-txt { width: 0; }
+  .app.rail .side-pin, .app.rail .logo { display: none; }
+  .app.rail .logo-mark { display: block; height: 40px; width: 40px; object-fit: contain; }
+  .app.rail .nav-btn { position: relative; }
+  .app.rail .nav-badge { position: absolute; top: 1px; right: 1px; min-width: 16px; padding: 0 4px; font-size: 9.5px; line-height: 15px; }
 }
+@media (max-width: 1024px) { .side-pin { display: none; } }
+@media (prefers-reduced-motion: reduce) { .app.unpinned .side, .side-pin i { transition: none; } }
 
 /* Main + top bar */
 .scrim { display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 35; }

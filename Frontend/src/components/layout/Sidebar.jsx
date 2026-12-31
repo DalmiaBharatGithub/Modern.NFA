@@ -7,8 +7,8 @@ import { useAuth } from '../../context/AuthContext';
 
 const BRAND = `${import.meta.env.BASE_URL}assets/images/brand/`;
 
-/** Corporate side navigation — fixed structure from menuConfig, access-filtered, collapse/expand groups. */
-export default function Sidebar({ onNavigate, onToggleRail, rail, badges = {} }) {
+/** Corporate side navigation — fixed structure from menuConfig, access-filtered, collapse/expand groups. Hides itself unless it is pinned. */
+export default function Sidebar({ onNavigate, onTogglePin, onPeek, pinned, rail, badges = {} }) {
   const { user } = useAuth();
   const location = useLocation();
   const [allowed, setAllowed] = useState(null);
@@ -42,7 +42,14 @@ export default function Sidebar({ onNavigate, onToggleRail, rail, badges = {} })
   );
 
   return (
-    <aside className="side" aria-label="Navigation">
+    <aside className="side" aria-label="Navigation" onMouseEnter={() => onPeek(true)} onMouseLeave={() => onPeek(false)}
+      onFocus={(e) => { if (e.target.matches(':focus-visible')) onPeek(true, 0); }}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && !e.currentTarget.matches(':hover')) onPeek(false); }}
+      onKeyDown={(e) => { if (e.key === 'Escape') onPeek(false, 0); }}>
+      <button type="button" className={`side-pin ${pinned ? 'on' : ''}`} onClick={onTogglePin} aria-pressed={pinned}
+        aria-label="Pin menu" title={pinned ? 'Unpin: the menu hides itself' : 'Pin: the menu stays open'}>
+        <i className="fa-solid fa-thumbtack" aria-hidden="true" />
+      </button>
       <div className="brand">
         <img className="logo" src={`${BRAND}dbl-logo-white.png`} alt={appConfig.orgName || 'Dalmia Bharat Limited'} width="300" height="154" />
         <img className="logo-mark" src={`${BRAND}dalmia-mark.png`} alt={appConfig.orgName || 'Dalmia Bharat Limited'} width="59" height="59" />
@@ -65,12 +72,6 @@ export default function Sidebar({ onNavigate, onToggleRail, rail, badges = {} })
           </div>
         ) : <div className="nav-group" key={g.key}>{link(g)}</div>))}
       </nav>
-
-      <div className="side-foot">
-        <button type="button" className="rail-btn d-none d-lg-flex" onClick={onToggleRail} aria-label={rail ? 'Expand menu' : 'Collapse menu'}>
-          <i className="fa-solid fa-angles-left rail-ic" /><span className="rail-txt">Collapse menu</span>
-        </button>
-      </div>
     </aside>
   );
 }

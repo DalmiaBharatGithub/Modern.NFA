@@ -22,7 +22,10 @@ export default function MainLayout() {
   const toast = useToast();
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('nfa.sidebar') === 'collapsed');
+  // Left menu: hides itself to a narrow strip, opens while the mouse is on it, and stays open when pinned (remembered per browser).
+  const [pinned, setPinned] = useState(() => { try { return localStorage.getItem('nfa.menu') === 'pinned'; } catch { return false; } });
+  const [peek, setPeek] = useState(false);
+  const peekTimer = useRef(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [badges, setBadges] = useState({});
   const [nafaOpen, setNafaOpen] = useState(false);
@@ -89,14 +92,27 @@ export default function MainLayout() {
     onTimeout: () => doLogout('Your session has expired. Please login again.'),
   });
 
-  const toggleCollapse = () => setCollapsed((c) => { try { localStorage.setItem('nfa.sidebar', c ? 'expanded' : 'collapsed'); } catch { /* ignore */ } return !c; });
+  // A short delay, so that the menu does not flicker when the mouse only crosses it.
+  const showMenu = (show, delay = show ? 100 : 250) => {
+    clearTimeout(peekTimer.current);
+    peekTimer.current = setTimeout(() => setPeek(show), delay);
+  };
+  useEffect(() => () => clearTimeout(peekTimer.current), []);
+  const togglePin = () => {
+    const next = !pinned;
+    try { localStorage.setItem('nfa.menu', next ? 'pinned' : 'auto'); } catch { /* ignore */ }
+    setPinned(next);
+    clearTimeout(peekTimer.current);
+    setPeek(true);   // the mouse is still on the menu; it hides when the mouse leaves
+  };
+  const rail = !pinned && !peek;
   const askLogout = async () => { if (await confirm({ title: 'Sign out', message: 'Do you want to sign out of NFA?', confirmText: 'Sign out', tone: 'primary' })) doLogout(); };
   const mmss = `${String(Math.floor(remaining / 60)).padStart(2, '0')}:${String(remaining % 60).padStart(2, '0')}`;
 
   return (
-    <div className={`app ${collapsed ? 'rail' : ''} ${mobileOpen ? 'side-open' : ''}`}>
+    <div className={`app ${pinned ? '' : 'unpinned'} ${rail ? 'rail' : ''} ${mobileOpen ? 'side-open' : ''}`}>
       <a href="#main" className="visually-hidden-focusable nfa-skip">Skip to content</a>
-      <Sidebar rail={collapsed} onToggleRail={toggleCollapse} onNavigate={() => setMobileOpen(false)} badges={badges} />
+      <Sidebar rail={rail && !mobileOpen} pinned={pinned} onTogglePin={togglePin} onPeek={showMenu} onNavigate={() => setMobileOpen(false)} badges={badges} />
       <div className="scrim" onClick={() => setMobileOpen(false)} />
       <div className="main">
         <Topbar onToggleMobile={() => setMobileOpen(true)} notifications={notifications} unreadCount={unreadCount}

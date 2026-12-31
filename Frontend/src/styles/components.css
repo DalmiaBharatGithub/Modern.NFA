@@ -241,3 +241,12 @@ button.nfa-stat:hover { border-color: var(--accent-line); background: var(--surf
 
 /* SQL statements and API requests of a job */
 .nfa-code { margin: 0 0 8px; padding: 10px 12px; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; line-height: 1.5; border: 1px solid var(--line); border-radius: 6px; background: var(--bs-tertiary-bg, #f5f7fa); }
+
+/* Sync Data: eye button next to the NFA status, and the present status below the employee */
+.nfa-eye { margin-left: 6px; padding: 2px 7px; color: var(--accent-text); border: 1px solid var(--line); background: var(--surface); }
+.nfa-eye:hover, .nfa-eye.on { background: var(--accent-soft); color: var(--accent-text); border-color: currentColor; }
+.nfa-present { width: 100%; margin: 4px 0 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); font-size: 12.5px; white-space: normal; }
+.nfa-present header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; } .nfa-present header span { color: var(--muted); } .nfa-present .btn-close { margin-left: auto; font-size: 11px; }
+.nfa-present ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; } .nfa-present li { display: flex; gap: 8px; align-items: baseline; }
+.nfa-present li > div { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 0 10px; flex: 1; } .nfa-present li b { font-weight: 600; }
+@media (max-width: 760px) { .nfa-present li > div { grid-template-columns: minmax(0, 1fr); } }
